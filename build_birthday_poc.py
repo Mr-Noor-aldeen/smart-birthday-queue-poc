@@ -1,3 +1,13 @@
+"""Smart Birthday Queue (PoC) - one-file build script.
+
+What it does when you run `python build_birthday_poc.py`:
+  1. Writes the whole project into ./birthday-poc/ (backend + Chrome extension + mock page).
+     Every file lives as a text block inside the FILES dict below.
+  2. Installs FastAPI + uvicorn if missing, and compiles the TypeScript to JavaScript.
+  3. Starts the FastAPI server on http://127.0.0.1:8000 and opens the mock page.
+
+Safety: everything runs against a MOCK Facebook page served locally. Nothing real is touched.
+"""
 import os
 import re
 import shutil
@@ -39,8 +49,11 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
+# The "writer" of the office: a small web service that writes wishes and keeps the log.
 app = FastAPI(title="Smart Birthday Queue API", version="1.0.0")
 
+# CORS: lets the extension (a different origin) call this server.
+# "*" is fine for a local demo; in production allow only the extension origin.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -48,6 +61,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 3 tones x 4 templates. {first} is replaced by the friend's first name.
+# These are fixed templates, not AI. generate_batch() is the one place to plug in an LLM.
 TEMPLATES = {
     "casual": [
         "Happy birthday {first}! Hope you have an awesome day ahead 🎉",
@@ -70,6 +85,8 @@ TEMPLATES = {
 }
 
 
+# Pydantic models describe the JSON we accept. FastAPI validates every request against them
+# automatically (wrong tone or missing field -> HTTP 422 before our code runs).
 class FriendIn(BaseModel):
     id: str
     name: str
@@ -87,17 +104,21 @@ class DeliveryLog(BaseModel):
     message: str
 
 
+# Health check: the popup calls this to show "FastAPI: Online".
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "Smart Birthday Queue API"}
 
 
+# Serves the sandbox page (the fake Facebook birthday page).
 @app.get("/mock-fb", response_class=HTMLResponse)
 def mock_fb():
     html_path = Path(__file__).resolve().parent.parent / "extension" / "mock_facebook.html"
     return html_path.read_text(encoding="utf-8")
 
 
+# Input: friends + tone. Output: one different message per friend
+# (template index = friend position, wrapping around after 4).
 @app.post("/generate-batch")
 def generate_batch(req: BatchRequest):
     pool = TEMPLATES.get(req.tone, TEMPLATES["casual"])
@@ -111,6 +132,7 @@ def generate_batch(req: BatchRequest):
     return {"items": results}
 
 
+# Called by the service worker after each post so every delivery (with its jitter) is auditable.
 @app.post("/log-delivery")
 def log_delivery(entry: DeliveryLog):
     print(
@@ -321,10 +343,13 @@ interface QueueTask {
     SRC_DIR / "chrome.d.ts": '''declare const chrome: any;
 ''',
 
-    SRC_DIR / "content.ts": '''function sleepContent(ms: number): Promise<void> {
+    SRC_DIR / "content.ts": '''// CONTENT SCRIPT = the "hand" inside the page. It is the only part that can touch the page DOM.
+function sleepContent(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Finds birthday cards by stable data attributes (not CSS classes, which change often)
+// and outlines them in green so you can see the scan worked.
 function scanBirthdayCards(): FriendItem[] {
   const cards = document.querySelectorAll<HTMLElement>("[data-birthday-card]");
   const found: FriendItem[] = [];
@@ -342,6 +367,7 @@ function scanBirthdayCards(): FriendItem[] {
   return found;
 }
 
+// Types the message one character at a time (like a person), then clicks Post.
 async function simulateHumanPost(friendId: string, message: string): Promise<boolean> {
   const card = document.querySelector<HTMLElement>(`[data-birthday-card="${friendId}"]`);
   if (!card) return false;
@@ -357,6 +383,7 @@ async function simulateHumanPost(friendId: string, message: string): Promise<boo
   // textContent, not innerText: innerText re-reads per keystroke and collapses spaces.
   textbox.textContent = "";
 
+  // 38 ms per character, firing an input event each time so the page reacts like real typing.
   for (const ch of message) {
     textbox.textContent += ch;
     textbox.dispatchEvent(new InputEvent("input", { bubbles: true, data: ch }));
@@ -371,6 +398,7 @@ async function simulateHumanPost(friendId: string, message: string): Promise<boo
   return true;
 }
 
+// Message inbox of the content script: SCAN_FRIENDS (find cards) and TYPE_AND_SEND (write + post).
 chrome.runtime.onMessage.addListener((msg: any, _sender: any, sendResponse: (r: any) => void) => {
   if (msg.type === "SCAN_FRIENDS") {
     const friends = scanBirthdayCards();
@@ -388,7 +416,9 @@ chrome.runtime.onMessage.addListener((msg: any, _sender: any, sendResponse: (r: 
 });
 ''',
 
-    SRC_DIR / "background.ts": '''const API_BASE = "http://127.0.0.1:8000";
+    SRC_DIR / "background.ts": '''// SERVICE WORKER = the "manager". It owns the queue and the timer.
+// Limit: the queue is held in memory; Chrome may stop an idle MV3 worker, so production should persist and resume it.
+const API_BASE = "http://127.0.0.1:8000";
 
 function sleepBg(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -398,10 +428,13 @@ async function saveTasks(tasks: QueueTask[]): Promise<void> {
   await chrome.storage.local.set({ queueTasks: tasks });
 }
 
+// For each task: wait a random time (jitter), tell the content script to type + post, then log it.
+// Status goes queued -> pacing -> typing -> sent and is saved to chrome.storage so the popup can redraw.
 async function processQueue(tabId: number, tasks: QueueTask[]): Promise<void> {
   await saveTasks(tasks);
 
   for (let i = 0; i < tasks.length; i++) {
+    // Random 1.4 - 3.2 s pause so posts look human-paced, not a burst.
     const jitterMs = Math.floor(1400 + Math.random() * 1800);
     tasks[i].jitterMs = jitterMs;
     tasks[i].status = "pacing";
@@ -434,6 +467,7 @@ async function processQueue(tabId: number, tasks: QueueTask[]): Promise<void> {
   }
 }
 
+// Popup sends START_QUEUE with the tab id and the generated tasks.
 chrome.runtime.onMessage.addListener((msg: any, _sender: any, sendResponse: (r: any) => void) => {
   if (msg.type === "START_QUEUE") {
     processQueue(msg.tabId, msg.tasks);
@@ -444,7 +478,8 @@ chrome.runtime.onMessage.addListener((msg: any, _sender: any, sendResponse: (r: 
 });
 ''',
 
-    SRC_DIR / "popup.ts": '''const BACKEND_URL = "http://127.0.0.1:8000";
+    SRC_DIR / "popup.ts": '''// POPUP = the "remote control" UI. It closes when you click away, so the long work is in the service worker.
+const BACKEND_URL = "http://127.0.0.1:8000";
 let detectedFriends: FriendItem[] = [];
 
 const apiPill = document.getElementById("api-pill") as HTMLElement;
@@ -488,6 +523,7 @@ function renderTasks(tasks: QueueTask[]): void {
     .join("");
 }
 
+// Step 1: ask the content script to scan the page for birthday cards.
 scanBtn.addEventListener("click", async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.id) return;
@@ -510,6 +546,7 @@ scanBtn.addEventListener("click", async () => {
   });
 });
 
+// Step 2: get messages from FastAPI, then hand the queue to the service worker.
 runBtn.addEventListener("click", async () => {
   if (!detectedFriends.length) return;
   runBtn.disabled = true;
@@ -537,6 +574,7 @@ runBtn.addEventListener("click", async () => {
   }
 });
 
+// Redraw whenever the worker saves new task states.
 chrome.storage.onChanged.addListener((changes: any) => {
   if (changes.queueTasks && changes.queueTasks.newValue) {
     renderTasks(changes.queueTasks.newValue as QueueTask[]);

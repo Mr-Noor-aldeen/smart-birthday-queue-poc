@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg font-family="Noto Sans Arabic, Segoe UI, Arial, sans-serif" xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#fbbf24"/></marker></defs>
+<rect width="1600" height="1000" fill="#0f172a"/>
+<text x="800" y="50" text-anchor="middle" fill="#f8fafc" font-size="34" font-weight="700">Smart Birthday Queue: how the data flows</text>
+<text x="800" y="88" text-anchor="middle" fill="#94a3b8" font-size="22">مين بيحكي مع مين (بيئة تجريبية آمنة، مش فيسبوك الحقيقي)</text>
+<rect x="40" y="200" width="440" height="170" rx="18" fill="#1e293b" stroke="#60a5fa" stroke-width="3"/>
+<text x="260.0" y="242" fill="#60a5fa" font-size="23" font-weight="700" text-anchor="middle">Popup (popup.ts)</text>
+<text x="260.0" y="280" fill="#f8fafc" font-size="21" text-anchor="middle">ريموت التحكم: الأزرار والشاشة</text>
+<text x="260.0" y="312" fill="#94a3b8" font-size="18" text-anchor="middle">Scan DOM · Tone · Run Safe Queue</text>
+<text x="260.0" y="340" fill="#94a3b8" font-size="18" text-anchor="middle">بيرسم القائمة من التخزين</text>
+<rect x="580" y="200" width="440" height="170" rx="18" fill="#1e293b" stroke="#fbbf24" stroke-width="3"/>
+<text x="800.0" y="242" fill="#fbbf24" font-size="23" font-weight="700" text-anchor="middle">Service Worker (background.ts)</text>
+<text x="800.0" y="280" fill="#f8fafc" font-size="21" text-anchor="middle">المدير: عنده الطابور والمؤقّت</text>
+<text x="800.0" y="312" fill="#94a3b8" font-size="18" text-anchor="middle">jitter عشوائي 1.4 - 3.2 ثانية</text>
+<text x="800.0" y="340" fill="#94a3b8" font-size="18" text-anchor="middle">بيبعث السجل للباكند</text>
+<rect x="1120" y="200" width="440" height="170" rx="18" fill="#1e293b" stroke="#34d399" stroke-width="3"/>
+<text x="1340.0" y="242" fill="#34d399" font-size="23" font-weight="700" text-anchor="middle">Content Script (content.ts)</text>
+<text x="1340.0" y="280" fill="#f8fafc" font-size="21" text-anchor="middle">اليد داخل الصفحة: الوحيد اللي بيلمسها</text>
+<text x="1340.0" y="312" fill="#94a3b8" font-size="18" text-anchor="middle">بيلاقي الكروت ويكتب حرف حرف</text>
+<text x="1340.0" y="340" fill="#94a3b8" font-size="18" text-anchor="middle">وبيضغط Post</text>
+<rect x="40" y="560" width="440" height="170" rx="18" fill="#1e293b" stroke="#a78bfa" stroke-width="3"/>
+<text x="260.0" y="602" fill="#a78bfa" font-size="23" font-weight="700" text-anchor="middle">FastAPI backend (main.py)</text>
+<text x="260.0" y="640" fill="#f8fafc" font-size="21" text-anchor="middle">الكاتب: بيألّف الرسائل ويسجّل</text>
+<text x="260.0" y="672" fill="#94a3b8" font-size="18" text-anchor="middle">/generate-batch · /log-delivery</text>
+<text x="260.0" y="700" fill="#94a3b8" font-size="18" text-anchor="middle">/health · /mock-fb · 127.0.0.1:8000</text>
+<rect x="580" y="560" width="440" height="170" rx="18" fill="#1e293b" stroke="#94a3b8" stroke-width="3" stroke-dasharray="8 6"/>
+<text x="800.0" y="602" fill="#94a3b8" font-size="23" font-weight="700" text-anchor="middle">chrome.storage.local</text>
+<text x="800.0" y="640" fill="#f8fafc" font-size="21" text-anchor="middle">السبورة المشتركة: حالة كل مهمة</text>
+<text x="800.0" y="672" fill="#94a3b8" font-size="18" text-anchor="middle">queued → pacing → typing → sent</text>
+<text x="800.0" y="700" fill="#94a3b8" font-size="18" text-anchor="middle">الكل بيقرأ منها ويكتب عليها</text>
+<rect x="1120" y="560" width="440" height="170" rx="18" fill="#1e293b" stroke="#2d88ff" stroke-width="3"/>
+<text x="1340.0" y="602" fill="#2d88ff" font-size="23" font-weight="700" text-anchor="middle">Mock Facebook page</text>
+<text x="1340.0" y="640" fill="#f8fafc" font-size="21" text-anchor="middle">صفحة وهمية للتجربة (/mock-fb)</text>
+<text x="1340.0" y="672" fill="#94a3b8" font-size="18" text-anchor="middle">data-birthday-card · role=textbox</text>
+<text x="1340.0" y="700" fill="#94a3b8" font-size="18" text-anchor="middle">4 أصدقاء · Safe DOM Sandbox</text>
+<g stroke="#fbbf24" stroke-width="4" fill="none" marker-end="url(#a)">
+<path d="M480,285 L575,285"/>
+<path d="M1020,285 L1115,285"/>
+<path d="M260,370 L260,555"/>
+<path d="M1340,370 L1340,555"/>
+<path d="M800,370 L800,555"/>
+<path d="M580,730 L480,620" stroke-dasharray="1 0"/>
+<path d="M600,560 L480,420 L400,372" />
+<path d="M260,200 C260,130 1340,130 1340,195"/>
+</g>
+<circle cx="528" cy="255" r="17" fill="#fbbf24"/><text x="528" y="262" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">3</text><text x="528" y="330" fill="#fde68a" font-size="16" font-weight="600" text-anchor="middle">START_QUEUE</text>
+<circle cx="1068" cy="255" r="17" fill="#fbbf24"/><text x="1068" y="262" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">5</text><text x="1068" y="330" fill="#fde68a" font-size="16" font-weight="600" text-anchor="middle">TYPE_AND_SEND</text>
+<circle cx="260" cy="465" r="17" fill="#fbbf24"/><text x="260" y="472" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">2</text><text x="285" y="462" fill="#fde68a" font-size="19" font-weight="600" text-anchor="start">POST /generate-batch</text><text x="285" y="488" fill="#fde68a" font-size="17" font-weight="600" text-anchor="start">أسماء ← رسائل مختلفة</text>
+<circle cx="1340" cy="465" r="17" fill="#fbbf24"/><text x="1340" y="472" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">5</text><text x="1365" y="462" fill="#fde68a" font-size="19" font-weight="600" text-anchor="start">يكتب + يضغط Post</text>
+<circle cx="800" cy="465" r="17" fill="#fbbf24"/><text x="800" y="472" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">4</text><text x="825" y="462" fill="#fde68a" font-size="19" font-weight="600" text-anchor="start">يحفظ الحالة</text>
+<circle cx="530" cy="665" r="17" fill="#fbbf24"/><text x="530" y="672" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">6</text><text x="300" y="775" fill="#fde68a" font-size="18" font-weight="600" text-anchor="start">6: POST /log-delivery (سجل الإرسال للباكند)</text>
+<circle cx="540" cy="480" r="17" fill="#fbbf24"/><text x="540" y="487" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">7</text><text x="560" y="500" fill="#fde68a" font-size="17" font-weight="600" text-anchor="start">الشاشة تتحدّث تلقائياً</text>
+<circle cx="800" cy="140" r="17" fill="#fbbf24"/><text x="800" y="147" text-anchor="middle" fill="#0f172a" font-size="20" font-weight="700">1</text><text direction="rtl" x="800" y="118" fill="#fde68a" font-size="19" font-weight="600" text-anchor="middle">SCAN_FRIENDS: الـPopup يطلب من الـContent مسح الصفحة</text>
+<text direction="rtl" x="800" y="880" text-anchor="middle" fill="#cbd5e1" font-size="22">1 مسح ← 2 كتابة الرسائل ← 3 بدء الطابور ← 4 انتظار عشوائي ← 5 كتابة وإرسال ← 6 تسجيل ← 7 تحديث الشاشة</text>
+<text direction="rtl" x="800" y="925" text-anchor="middle" fill="#94a3b8" font-size="19">الرسائل من قوالب جاهزة (3 نبرات × 4 قوالب)، مش ذكاء اصطناعي. والمقابل (Mock) صفحة وهمية، ما بنلمس فيسبوك الحقيقي.</text>
+</svg>

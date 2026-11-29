@@ -1,2769 +1,808 @@
-gs ? (
-      // If two routes are siblings, we should try to match the earlier sibling
-      // first. This allows people to have fine-grained control over the matching
-      // behavior by simply putting routes with identical paths in the order they
-      // want them tried.
-      a[a.length - 1] - b[b.length - 1]
-    ) : (
-      // Otherwise, it doesn't really make sense to rank non-siblings by index,
-      // so they sort equally.
-      0
-    );
-  }
-  function matchRouteBranch(branch, pathname, allowPartial = false) {
-    let { routesMeta } = branch;
-    let matchedParams = {};
-    let matchedPathname = "/";
-    let matches = [];
-    for (let i = 0; i < routesMeta.length; ++i) {
-      let meta = routesMeta[i];
-      let end = i === routesMeta.length - 1;
-      let remainingPathname = matchedPathname === "/" ? pathname : pathname.slice(matchedPathname.length) || "/";
-      let pattern = {
-        path: meta.relativePath,
-        caseSensitive: meta.caseSensitive,
-        end
-      };
-      let match = (
-        // Use precomputed matcher if it exists
-        meta.matcher && meta.compiledParams ? matchPathImpl(
-          pattern,
-          remainingPathname,
-          meta.matcher,
-          meta.compiledParams
-        ) : matchPath(pattern, remainingPathname)
-      );
-      let route = meta.route;
-      if (!match && end && allowPartial && !routesMeta[routesMeta.length - 1].route.index) {
-        match = matchPath(
-          {
-            path: meta.relativePath,
-            caseSensitive: meta.caseSensitive,
-            end: false
-          },
-          remainingPathname
-        );
-      }
-      if (!match) {
-        return null;
-      }
-      Object.assign(matchedParams, match.params);
-      matches.push({
-        // TODO: Can this as be avoided?
-        params: matchedParams,
-        pathname: joinPaths([matchedPathname, match.pathname]),
-        pathnameBase: normalizePathname(
-          joinPaths([matchedPathname, match.pathnameBase])
-        ),
-        route
-      });
-      if (match.pathnameBase !== "/") {
-        matchedPathname = joinPaths([matchedPathname, match.pathnameBase]);
-      }
-    }
-    return matches;
-  }
-  function matchPath(pattern, pathname) {
-    if (typeof pattern === "string") {
-      pattern = { path: pattern, caseSensitive: false, end: true };
-    }
-    let [matcher, compiledParams] = compilePath(
-      pattern.path,
-      pattern.caseSensitive,
-      pattern.end
-    );
-    return matchPathImpl(pattern, pathname, matcher, compiledParams);
-  }
-  function matchPathImpl(pattern, pathname, matcher, compiledParams) {
-    let match = pathname.match(matcher);
-    if (!match) return null;
-    let matchedPathname = match[0];
-    let pathnameBase = removeTrailingSlash(matchedPathname, 1);
-    let captureGroups = match.slice(1);
-    let params = compiledParams.reduce(
-      (memo2, { paramName, isOptional }, index) => {
-        if (paramName === "*") {
-          let splatValue = captureGroups[index] || "";
-          pathnameBase = removeTrailingSlash(
-            matchedPathname.slice(0, matchedPathname.length - splatValue.length),
-            1
-          );
+unction() {
+      "use strict";
+      var e2 = {}.hasOwnProperty;
+      function t() {
+        for (var o = "", i = 0; i < arguments.length; i++) {
+          var a = arguments[i];
+          a && (o = r(o, n(a)));
         }
-        const value = captureGroups[index];
-        if (isOptional && !value) {
-          memo2[paramName] = void 0;
-        } else {
-          memo2[paramName] = (value || "").replace(/%2F/g, "/");
-        }
-        return memo2;
-      },
-      {}
-    );
-    return {
-      params,
-      pathname: matchedPathname,
-      pathnameBase,
-      pattern
-    };
-  }
-  function compilePath(path, caseSensitive = false, end = true) {
-    warning(
-      path === "*" || !path.endsWith("*") || path.endsWith("/*"),
-      `Route path "${path}" will be treated as if it were "${path.replace(/\*$/, "/*")}" because the \`*\` character must always follow a \`/\` in the pattern. To get rid of this warning, please change the route path to "${path.replace(/\*$/, "/*")}".`
-    );
-    let params = [];
-    let regexpSource = "^" + path.replace(/\/*\*?$/, "").replace(/^\/*/, "/").replace(/[\\.*+^${}|()[\]]/g, "\\$&").replace(
-      /\/:([\w-]+)(\?)?/g,
-      (match, paramName, isOptional, index, str) => {
-        params.push({ paramName, isOptional: isOptional != null });
-        if (isOptional) {
-          let nextChar = str.charAt(index + match.length);
-          if (nextChar && nextChar !== "/") {
-            return "/([^\\/]*)";
-          }
-          return "(?:/([^\\/]*))?";
-        }
-        return "/([^\\/]+)";
+        return o;
       }
-    ).replace(/\/([\w-]+)\?(\/|$)/g, "(/$1)?$2");
-    if (path.endsWith("*")) {
-      params.push({ paramName: "*" });
-      regexpSource += path === "*" || path === "/*" ? "(.*)$" : "(?:\\/(.+)|\\/*)$";
-    } else if (end) {
-      regexpSource += "\\/*$";
-    } else if (path !== "" && path !== "/") {
-      regexpSource += "(?:(?=\\/|$))";
-    } else {
-    }
-    let matcher = new RegExp(regexpSource, caseSensitive ? void 0 : "i");
-    return [matcher, params];
-  }
-  function decodePath(value) {
-    try {
-      return value.split("/").map((v) => decodeURIComponent(v).replace(/\//g, "%2F")).join("/");
-    } catch (error) {
-      warning(
-        false,
-        `The URL path "${value}" could not be decoded because it is a malformed URL segment. This is probably due to a bad percent encoding (${error}).`
-      );
-      return value;
-    }
-  }
-  function stripBasename(pathname, basename) {
-    if (basename === "/") return pathname;
-    if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) {
-      return null;
-    }
-    let startIndex = basename.endsWith("/") ? basename.length - 1 : basename.length;
-    let nextChar = pathname.charAt(startIndex);
-    if (nextChar && nextChar !== "/") {
-      return null;
-    }
-    return pathname.slice(startIndex) || "/";
-  }
-  function resolvePath(to, fromPathname = "/") {
-    let {
-      pathname: toPathname,
-      search = "",
-      hash = ""
-    } = typeof to === "string" ? parsePath(to) : to;
-    let pathname;
-    if (toPathname) {
-      toPathname = removeDoubleSlashes(toPathname);
-      if (toPathname.startsWith("/") || toPathname.startsWith("\\")) {
-        pathname = resolvePathname(toPathname.substring(1), "/");
-      } else {
-        pathname = resolvePathname(toPathname, fromPathname);
+      function n(o) {
+        if (typeof o == "string" || typeof o == "number") return o;
+        if (typeof o != "object") return "";
+        if (Array.isArray(o)) return t.apply(null, o);
+        if (o.toString !== Object.prototype.toString && !o.toString.toString().includes("[native code]")) return o.toString();
+        var i = "";
+        for (var a in o) e2.call(o, a) && o[a] && (i = r(i, a));
+        return i;
       }
-    } else {
-      pathname = fromPathname;
-    }
-    return {
-      pathname,
-      search: normalizeSearch(search),
-      hash: normalizeHash(hash)
-    };
-  }
-  function resolvePathname(relativePath, fromPathname) {
-    let segments = removeTrailingSlash(fromPathname).split("/");
-    let relativeSegments = relativePath.split("/");
-    relativeSegments.forEach((segment) => {
-      if (segment === "..") {
-        if (segments.length > 1) segments.pop();
-      } else if (segment !== ".") {
-        segments.push(segment);
+      function r(o, i) {
+        return i ? o ? o + " " + i : o + i : o;
       }
-    });
-    return segments.length > 1 ? segments.join("/") : "/";
-  }
-  function getInvalidPathError(char, field, dest, path) {
-    return `Cannot include a '${char}' character in a manually specified \`to.${field}\` field [${JSON.stringify(
-      path
-    )}].  Please separate it out to the \`to.${dest}\` field. Alternatively you may provide the full path as a string in <Link to="..."> and the router will parse it for you.`;
-  }
-  function getPathContributingMatches(matches) {
-    return matches.filter(
-      (match, index) => index === 0 || match.route.path && match.route.path.length > 0
-    );
-  }
-  function getResolveToMatches(matches) {
-    let pathMatches = getPathContributingMatches(matches);
-    return pathMatches.map(
-      (match, idx) => idx === pathMatches.length - 1 ? match.pathname : match.pathnameBase
-    );
-  }
-  function resolveTo(toArg, routePathnames, locationPathname, isPathRelative = false) {
-    let to;
-    if (typeof toArg === "string") {
-      to = parsePath(toArg);
-    } else {
-      to = { ...toArg };
-      invariant(
-        !to.pathname || !to.pathname.includes("?"),
-        getInvalidPathError("?", "pathname", "search", to)
-      );
-      invariant(
-        !to.pathname || !to.pathname.includes("#"),
-        getInvalidPathError("#", "pathname", "hash", to)
-      );
-      invariant(
-        !to.search || !to.search.includes("#"),
-        getInvalidPathError("#", "search", "hash", to)
-      );
-    }
-    let isEmptyPath = toArg === "" || to.pathname === "";
-    let toPathname = isEmptyPath ? "/" : to.pathname;
-    let from;
-    if (toPathname == null) {
-      from = locationPathname;
-    } else {
-      let routePathnameIndex = routePathnames.length - 1;
-      if (!isPathRelative && toPathname.startsWith("..")) {
-        let toSegments = toPathname.split("/");
-        while (toSegments[0] === "..") {
-          toSegments.shift();
-          routePathnameIndex -= 1;
-        }
-        to.pathname = toSegments.join("/");
-      }
-      from = routePathnameIndex >= 0 ? routePathnames[routePathnameIndex] : "/";
-    }
-    let path = resolvePath(to, from);
-    let hasExplicitTrailingSlash = toPathname && toPathname !== "/" && toPathname.endsWith("/");
-    let hasCurrentTrailingSlash = (isEmptyPath || toPathname === ".") && locationPathname.endsWith("/");
-    if (!path.pathname.endsWith("/") && (hasExplicitTrailingSlash || hasCurrentTrailingSlash)) {
-      path.pathname += "/";
-    }
-    return path;
-  }
-  var removeDoubleSlashes = (path) => path.replace(/[\\/]{2,}/g, "/");
-  var joinPaths = (paths) => removeDoubleSlashes(paths.join("/"));
-  function removeTrailingSlash(path, minLength = 0) {
-    let end = path.length;
-    while (end > minLength && path.charCodeAt(end - 1) === 47) {
-      end--;
-    }
-    return end === path.length ? path : path.slice(0, end);
-  }
-  var normalizePathname = (pathname) => removeTrailingSlash(pathname).replace(/^\/*/, "/");
-  var normalizeSearch = (search) => !search || search === "?" ? "" : search.startsWith("?") ? search : "?" + search;
-  var normalizeHash = (hash) => !hash || hash === "#" ? "" : hash.startsWith("#") ? hash : "#" + hash;
-  var ErrorResponseImpl = class {
-    constructor(status, statusText, data2, internal = false) {
-      this.status = status;
-      this.statusText = statusText || "";
-      this.internal = internal;
-      if (data2 instanceof Error) {
-        this.data = data2.toString();
-        this.error = data2;
-      } else {
-        this.data = data2;
-      }
-    }
-  };
-  function isRouteErrorResponse(error) {
-    return error != null && typeof error.status === "number" && typeof error.statusText === "string" && typeof error.internal === "boolean" && "data" in error;
-  }
-  function getRoutePattern(matches) {
-    let parts = matches.map((m) => m.route.path).filter(Boolean);
-    return joinPaths(parts) || "/";
-  }
-  var isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
-  function parseToInfo(_to, basename) {
-    let to = _to;
-    if (typeof to !== "string" || !ABSOLUTE_URL_REGEX.test(to)) {
-      return {
-        absoluteURL: void 0,
-        isExternal: false,
-        to
-      };
-    }
-    let absoluteURL = to;
-    let isExternal = false;
-    if (isBrowser) {
-      try {
-        let currentUrl = new URL(window.location.href);
-        let targetUrl = PROTOCOL_RELATIVE_URL_REGEX.test(to) ? new URL(normalizeProtocolRelativeUrl(to, currentUrl.protocol)) : new URL(to);
-        let path = stripBasename(targetUrl.pathname, basename);
-        if (targetUrl.origin === currentUrl.origin && path != null) {
-          to = path + targetUrl.search + targetUrl.hash;
-        } else {
-          isExternal = true;
-        }
-      } catch (e2) {
-        warning(
-          false,
-          `<Link to="${to}"> contains an invalid URL which will probably break when clicked - please update to a valid URL path.`
-        );
-      }
-    }
-    return {
-      absoluteURL,
-      isExternal,
-      to
-    };
-  }
-  var objectProtoNames = Object.getOwnPropertyNames(Object.prototype).sort().join("\0");
-  var DEFAULT_NAVIGATION_URL = new URL("http://localhost");
-  function getNavigatorCurrentUrl(navigator2) {
-    if (navigator2.createURL) {
-      return navigator2.createURL("/");
-    }
-    try {
-      return new URL(navigator2.createHref("/"), DEFAULT_NAVIGATION_URL);
-    } catch {
-      return DEFAULT_NAVIGATION_URL;
-    }
-  }
-  function isSameOrigin(a, b) {
-    return a.origin === b.origin && (a.origin !== "null" || a.protocol === b.protocol && a.host === b.host);
-  }
-  function isExplicitUrl(destination, target) {
-    if (destination.startsWith("//")) {
-      return true;
-    }
-    let protocol = target.protocol.toLowerCase();
-    if (!destination.toLowerCase().startsWith(protocol)) {
-      return false;
-    }
-    return target.host === "" || destination.slice(protocol.length).startsWith("//");
-  }
-  function validateNavigationTarget(original, resolved, currentUrl, externalPolicy) {
-    let originalUrl = null;
-    try {
-      originalUrl = original == null ? null : new URL(original, currentUrl);
-    } catch {
-    }
-    let resolvedUrl = new URL(resolved, currentUrl);
-    let originalIsExternal = originalUrl != null && !isSameOrigin(originalUrl, currentUrl);
-    let resolvedIsExternal = !isSameOrigin(resolvedUrl, currentUrl);
-    if (externalPolicy === "reject") {
-      if (originalIsExternal || resolvedIsExternal) {
-        throw new Error("External navigation is not allowed");
-      }
-    } else if (resolvedIsExternal) {
-      if (originalUrl == null || !isExplicitUrl(original, originalUrl) || !isSameOrigin(originalUrl, resolvedUrl)) {
-        throw new Error("External navigation is not allowed");
-      }
-    }
-  }
-  var validMutationMethodsArr = [
-    "POST",
-    "PUT",
-    "PATCH",
-    "DELETE"
-  ];
-  var validMutationMethods = new Set(
-    validMutationMethodsArr
-  );
-  var validRequestMethodsArr = [
-    "GET",
-    ...validMutationMethodsArr
-  ];
-  var validRequestMethods = new Set(validRequestMethodsArr);
-  var _routes;
-  var _branches;
-  var _hmrRoutes;
-  var _hmrBranches;
-  _routes = /* @__PURE__ */ new WeakMap();
-  _branches = /* @__PURE__ */ new WeakMap();
-  _hmrRoutes = /* @__PURE__ */ new WeakMap();
-  _hmrBranches = /* @__PURE__ */ new WeakMap();
-  var invalidProtocols = [
-    "about:",
-    "blob:",
-    "chrome:",
-    "chrome-untrusted:",
-    "content:",
-    "data:",
-    "devtools:",
-    "file:",
-    "filesystem:",
-    // eslint-disable-next-line no-script-url
-    "javascript:"
-  ];
-  function hasInvalidProtocol(location) {
-    try {
-      return invalidProtocols.includes(new URL(location).protocol);
-    } catch {
-      return false;
-    }
-  }
-  var DataRouterContext = React.createContext(null);
-  DataRouterContext.displayName = "DataRouter";
-  var DataRouterStateContext = React.createContext(null);
-  DataRouterStateContext.displayName = "DataRouterState";
-  var RSCRouterContext = React.createContext(false);
-  function useIsRSCRouterContext() {
-    return React.useContext(RSCRouterContext);
-  }
-  var ViewTransitionContext = React.createContext({
-    isTransitioning: false
+      typeof Zn < "u" && Zn.exports ? (t.default = t, Zn.exports = t) : typeof define == "function" && typeof define.amd == "object" && define.amd ? define("classnames", [], function() {
+        return t;
+      }) : window.classNames = t;
+    })();
   });
-  ViewTransitionContext.displayName = "ViewTransition";
-  var FetchersContext = React.createContext(
-    /* @__PURE__ */ new Map()
-  );
-  FetchersContext.displayName = "Fetchers";
-  var AwaitContext = React.createContext(null);
-  AwaitContext.displayName = "Await";
-  var NavigationContext = React.createContext(
-    null
-  );
-  NavigationContext.displayName = "Navigation";
-  var LocationContext = React.createContext(
-    null
-  );
-  LocationContext.displayName = "Location";
-  var RouteContext = React.createContext({
-    outlet: null,
-    matches: [],
-    isDataRoute: false
-  });
-  RouteContext.displayName = "Route";
-  var RouteErrorContext = React.createContext(null);
-  RouteErrorContext.displayName = "RouteError";
-  var ENABLE_DEV_WARNINGS = true;
-  var ERROR_DIGEST_BASE = "REACT_ROUTER_ERROR";
-  var ERROR_DIGEST_REDIRECT = "REDIRECT";
-  var ERROR_DIGEST_ROUTE_ERROR_RESPONSE = "ROUTE_ERROR_RESPONSE";
-  function decodeRedirectErrorDigest(digest) {
-    if (digest.startsWith(`${ERROR_DIGEST_BASE}:${ERROR_DIGEST_REDIRECT}:{`)) {
-      try {
-        let parsed = JSON.parse(digest.slice(28));
-        if (typeof parsed === "object" && parsed && typeof parsed.status === "number" && typeof parsed.statusText === "string" && typeof parsed.location === "string" && typeof parsed.reloadDocument === "boolean" && typeof parsed.replace === "boolean") {
-          return parsed;
-        }
-      } catch {
+  var ae2 = (e2) => e2;
+  var Q = (e2) => e2.toLocaleLowerCase();
+  var gn = { myPick: "My pick", recommended: "Recommended", rangeLegend: "low \xB7 now \xB7 high", noPhoto: "No photo supplied", noData: "No data to display.", noMatches: "No matching items.", chartData: "View chart data", observation: "Observation", observationNumber: (e2) => `Observation ${e2}`, value: "Value", noObservation: "No observation", attribute: "Attribute", price: "Price", was: ", was ", close: "Close", previousPhoto: "Previous photo", nextPhoto: "Next photo", photoCount: (e2, t) => `${e2} of ${t}`, photosOf: (e2) => `Photos of ${e2}`, fullScreen: (e2) => `${e2}, full screen`, view: (e2) => `View ${e2}`, viewAt: (e2) => `View at ${e2}`, buy: "Let\u2019s buy this", buyShort: "Buy this", sending: "Sending\u2026", sentToInstinct: "Sent to Instinct", sent: "Sent", soldOut: "Sold out", retry: "Retry", copy: "Copy", copied: "Copied", copyFailed: "Copy blocked", choose: (e2) => `Choose ${/^[aeiou]/i.test(e2) ? "an" : "a"} ${Q(e2)}`, chooseToCheckStock: (e2) => `${gn.choose(e2)} to check stock`, soldOutIn: (e2) => `Sold out in ${e2}`, onlyLeftIn: (e2, t) => `Only ${e2} left in ${t}`, inStockIn: (e2) => `In stock in ${e2}`, inStock: (e2) => `${e2} in stock`, valuesSoldOut: (e2) => `${e2.join(", ")} sold out`, valueSoldOut: (e2, t) => `${e2}, sold out${t ? ` in ${t}` : ""}`, plural: (e2) => /(s|sh|ch|x|z)$/i.test(e2) ? `${e2}es` : /[^aeiou]y$/i.test(e2) ? `${e2.slice(0, -1)}ies` : `${e2}s`, optionIn: (e2, t) => `${e2} in ${t}`, andMore: (e2) => ` and ${e2} more`, loadingState: "Loading saved state\u2026", savingState: "Saving\u2026", savedState: "Saved on this device", unsavedState: "Not saved. Changes last only while this File is open.", wakeAccepted: "Sent to your agent", wakeWait: (e2) => `Please wait ${e2} seconds, then retry.`, wakeRetryNow: "You can retry now.", wakeUnconfirmed: "Delivery not confirmed. Retry to check without sending twice.", wakeForbidden: "Sign in as the File owner to send this to your agent.", wakeCanceled: "This request was canceled. You can send a new request.", wakeFailed: "This request could not be sent.", wakeUnavailable: "Agent actions are unavailable here.", listAdd: "Add an item", listItem: "Item", listDetail: "Add a detail", listNote: "Add a note", listMore: "More actions", listDelete: "Delete", listOpenLink: "Open link", listEdit: (e2) => `Edit ${e2}`, locale: "en" };
+  var sl = { myPick: "Mi elecci\xF3n", recommended: "Recomendado", rangeLegend: "m\xEDn. \xB7 actual \xB7 m\xE1x.", noPhoto: "Sin foto", noData: "No hay datos que mostrar.", noMatches: "No hay resultados.", chartData: "Ver los datos del gr\xE1fico", observation: "Observaci\xF3n", observationNumber: (e2) => `Observaci\xF3n ${e2}`, value: "Valor", noObservation: "Sin observaci\xF3n", attribute: "Atributo", price: "Precio", was: ", antes ", close: "Cerrar", previousPhoto: "Foto anterior", nextPhoto: "Foto siguiente", photoCount: (e2, t) => `${e2} de ${t}`, photosOf: (e2) => `Fotos de ${e2}`, fullScreen: (e2) => `${e2}, pantalla completa`, view: (e2) => `Ver ${e2}`, viewAt: (e2) => `Ver en ${e2}`, buy: "Vamos a comprarlo", buyShort: "Comprar", sending: "Enviando\u2026", sentToInstinct: "Enviado a Instinct", sent: "Enviado", soldOut: "Agotado", retry: "Reintentar", copy: "Copiar", copied: "Copiado", copyFailed: "No se pudo copiar", choose: (e2) => `Elige ${Q(e2)}`, chooseToCheckStock: (e2) => `Elige ${Q(e2)} para ver la disponibilidad`, soldOutIn: (e2) => `Agotado en ${e2}`, onlyLeftIn: (e2, t) => `Solo quedan ${e2} en ${t}`, inStockIn: (e2) => `Disponible en ${e2}`, inStock: (e2) => `${e2} disponible`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "agotados" : "agotado"}`, valueSoldOut: (e2, t) => `${e2}, agotado${t ? ` en ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} en ${t}`, andMore: (e2) => ` y ${e2} m\xE1s`, loadingState: "Cargando lo guardado\u2026", savingState: "Guardando\u2026", savedState: "Guardado en este dispositivo", unsavedState: "Sin guardar. Los cambios duran solo mientras este File est\xE9 abierto.", wakeAccepted: "Enviado a tu agente", wakeWait: (e2) => `Espera ${e2} segundos y vuelve a intentarlo.`, wakeRetryNow: "Ya puedes reintentarlo.", wakeUnconfirmed: "Entrega sin confirmar. Reintenta para comprobarlo sin enviarlo dos veces.", wakeForbidden: "Inicia sesi\xF3n como due\xF1o del File para envi\xE1rselo a tu agente.", wakeCanceled: "Se cancel\xF3 esta solicitud. Puedes enviar una nueva.", wakeFailed: "No se pudo enviar esta solicitud.", wakeUnavailable: "Las acciones del agente no est\xE1n disponibles aqu\xED.", listAdd: "A\xF1adir un elemento", listItem: "Elemento", listDetail: "A\xF1adir un detalle", listNote: "A\xF1adir una nota", listMore: "M\xE1s acciones", listDelete: "Eliminar", listOpenLink: "Abrir enlace", listEdit: (e2) => `Editar ${e2}`, locale: "es" };
+  var ll = { myPick: "Mon choix", recommended: "Recommand\xE9", rangeLegend: "min \xB7 actuel \xB7 max", noPhoto: "Pas de photo", noData: "Aucune donn\xE9e \xE0 afficher.", noMatches: "Aucun r\xE9sultat.", chartData: "Voir les donn\xE9es du graphique", observation: "Observation", observationNumber: (e2) => `Observation ${e2}`, value: "Valeur", noObservation: "Aucune observation", attribute: "Attribut", price: "Prix", was: ", au lieu de ", close: "Fermer", previousPhoto: "Photo pr\xE9c\xE9dente", nextPhoto: "Photo suivante", photoCount: (e2, t) => `${e2} sur ${t}`, photosOf: (e2) => `Photos de ${e2}`, fullScreen: (e2) => `${e2}, plein \xE9cran`, view: (e2) => `Voir ${e2}`, viewAt: (e2) => `Voir chez ${e2}`, buy: "On l\u2019ach\xE8te", buyShort: "Acheter", sending: "Envoi\u2026", sentToInstinct: "Envoy\xE9 \xE0 Instinct", sent: "Envoy\xE9", soldOut: "\xC9puis\xE9", retry: "R\xE9essayer", copy: "Copier", copied: "Copi\xE9", copyFailed: "Copie impossible", choose: (e2) => `${e2} \xE0 choisir`, chooseToCheckStock: (e2) => `Choisissez ${Q(e2)} pour voir le stock`, soldOutIn: (e2) => `\xC9puis\xE9 en ${e2}`, onlyLeftIn: (e2, t) => `Plus que ${e2} en ${t}`, inStockIn: (e2) => `En stock en ${e2}`, inStock: (e2) => `${e2} en stock`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "\xE9puis\xE9s" : "\xE9puis\xE9"}`, valueSoldOut: (e2, t) => `${e2}, \xE9puis\xE9${t ? ` en ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} en ${t}`, andMore: (e2) => ` et ${e2} de plus`, loadingState: "Chargement de l\u2019\xE9tat enregistr\xE9\u2026", savingState: "Enregistrement\u2026", savedState: "Enregistr\xE9 sur cet appareil", unsavedState: "Non enregistr\xE9. Les modifications durent tant que ce File reste ouvert.", wakeAccepted: "Envoy\xE9 \xE0 votre agent", wakeWait: (e2) => `Attendez ${e2} secondes, puis r\xE9essayez.`, wakeRetryNow: "Vous pouvez r\xE9essayer.", wakeUnconfirmed: "Envoi non confirm\xE9. R\xE9essayez pour v\xE9rifier sans envoyer deux fois.", wakeForbidden: "Connectez-vous en tant que propri\xE9taire du File pour l\u2019envoyer \xE0 votre agent.", wakeCanceled: "Cette demande a \xE9t\xE9 annul\xE9e. Vous pouvez en envoyer une nouvelle.", wakeFailed: "Cette demande n\u2019a pas pu \xEAtre envoy\xE9e.", wakeUnavailable: "Les actions de l\u2019agent ne sont pas disponibles ici.", listAdd: "Ajouter un \xE9l\xE9ment", listItem: "\xC9l\xE9ment", listDetail: "Ajouter un d\xE9tail", listNote: "Ajouter une note", listMore: "Plus d\u2019actions", listDelete: "Supprimer", listOpenLink: "Ouvrir le lien", listEdit: (e2) => `Modifier ${e2}`, locale: "fr" };
+  var cl = { myPick: "Meine Wahl", recommended: "Empfohlen", rangeLegend: "min. \xB7 aktuell \xB7 max.", noPhoto: "Kein Foto", noData: "Keine Daten vorhanden.", noMatches: "Keine Treffer.", chartData: "Diagrammdaten anzeigen", observation: "Messpunkt", observationNumber: (e2) => `Messpunkt ${e2}`, value: "Wert", noObservation: "Kein Messwert", attribute: "Merkmal", price: "Preis", was: ", vorher ", close: "Schlie\xDFen", previousPhoto: "Vorheriges Foto", nextPhoto: "N\xE4chstes Foto", photoCount: (e2, t) => `${e2} von ${t}`, photosOf: (e2) => `Fotos von ${e2}`, fullScreen: (e2) => `${e2}, Vollbild`, view: (e2) => `${e2} ansehen`, viewAt: (e2) => `Bei ${e2} ansehen`, buy: "Lass es uns kaufen", buyShort: "Kaufen", sending: "Wird gesendet\u2026", sentToInstinct: "An Instinct gesendet", sent: "Gesendet", soldOut: "Ausverkauft", retry: "Erneut versuchen", copy: "Kopieren", copied: "Kopiert", copyFailed: "Kopieren blockiert", choose: (e2) => `${e2} w\xE4hlen`, chooseToCheckStock: (e2) => `${e2} w\xE4hlen, um den Bestand zu sehen`, soldOutIn: (e2) => `Ausverkauft in ${e2}`, onlyLeftIn: (e2, t) => `Nur noch ${e2} in ${t}`, inStockIn: (e2) => `Verf\xFCgbar in ${e2}`, inStock: (e2) => `${e2} verf\xFCgbar`, valuesSoldOut: (e2) => `${e2.join(", ")} ausverkauft`, valueSoldOut: (e2, t) => `${e2}, ausverkauft${t ? ` in ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} in ${t}`, andMore: (e2) => ` und ${e2} weitere`, loadingState: "Gespeicherter Stand wird geladen\u2026", savingState: "Wird gespeichert\u2026", savedState: "Auf diesem Ger\xE4t gespeichert", unsavedState: "Nicht gespeichert. \xC4nderungen bleiben nur, solange dieses File offen ist.", wakeAccepted: "An deinen Agenten gesendet", wakeWait: (e2) => `Bitte warte ${e2} Sekunden und versuche es dann erneut.`, wakeRetryNow: "Du kannst es jetzt erneut versuchen.", wakeUnconfirmed: "Zustellung nicht best\xE4tigt. Versuche es erneut, um ohne doppeltes Senden nachzusehen.", wakeForbidden: "Melde dich als Besitzer dieses Files an, um es an deinen Agenten zu senden.", wakeCanceled: "Diese Anfrage wurde abgebrochen. Du kannst eine neue senden.", wakeFailed: "Diese Anfrage konnte nicht gesendet werden.", wakeUnavailable: "Agentenaktionen sind hier nicht verf\xFCgbar.", listAdd: "Eintrag hinzuf\xFCgen", listItem: "Eintrag", listDetail: "Detail hinzuf\xFCgen", listNote: "Notiz hinzuf\xFCgen", listMore: "Weitere Aktionen", listDelete: "L\xF6schen", listOpenLink: "Link \xF6ffnen", listEdit: (e2) => `${e2} bearbeiten`, locale: "de" };
+  var ul = { myPick: "La mia scelta", recommended: "Consigliato", rangeLegend: "min \xB7 attuale \xB7 max", noPhoto: "Nessuna foto", noData: "Nessun dato da mostrare.", noMatches: "Nessun risultato.", chartData: "Vedi i dati del grafico", observation: "Osservazione", observationNumber: (e2) => `Osservazione ${e2}`, value: "Valore", noObservation: "Nessuna osservazione", attribute: "Attributo", price: "Prezzo", was: ", prima ", close: "Chiudi", previousPhoto: "Foto precedente", nextPhoto: "Foto successiva", photoCount: (e2, t) => `${e2} di ${t}`, photosOf: (e2) => `Foto di ${e2}`, fullScreen: (e2) => `${e2}, schermo intero`, view: (e2) => `Vedi ${e2}`, viewAt: (e2) => `Vedi su ${e2}`, buy: "Compriamolo", buyShort: "Compra", sending: "Invio\u2026", sentToInstinct: "Inviato a Instinct", sent: "Inviato", soldOut: "Esaurito", retry: "Riprova", copy: "Copia", copied: "Copiato", copyFailed: "Copia bloccata", choose: (e2) => `Scegli ${Q(e2)}`, chooseToCheckStock: (e2) => `Scegli ${Q(e2)} per vedere la disponibilit\xE0`, soldOutIn: (e2) => `Esaurito in ${e2}`, onlyLeftIn: (e2, t) => `Solo ${e2} rimasti in ${t}`, inStockIn: (e2) => `Disponibile in ${e2}`, inStock: (e2) => `${e2} disponibile`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "esauriti" : "esaurito"}`, valueSoldOut: (e2, t) => `${e2}, esaurito${t ? ` in ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} in ${t}`, andMore: (e2) => ` e altri ${e2}`, loadingState: "Caricamento dello stato salvato\u2026", savingState: "Salvataggio\u2026", savedState: "Salvato su questo dispositivo", unsavedState: "Non salvato. Le modifiche durano solo finch\xE9 questo File resta aperto.", wakeAccepted: "Inviato al tuo agente", wakeWait: (e2) => `Aspetta ${e2} secondi, poi riprova.`, wakeRetryNow: "Ora puoi riprovare.", wakeUnconfirmed: "Consegna non confermata. Riprova per controllare senza inviare due volte.", wakeForbidden: "Accedi come proprietario del File per inviarlo al tuo agente.", wakeCanceled: "Questa richiesta \xE8 stata annullata. Puoi inviarne una nuova.", wakeFailed: "Non \xE8 stato possibile inviare questa richiesta.", wakeUnavailable: "Le azioni dell\u2019agente non sono disponibili qui.", listAdd: "Aggiungi un elemento", listItem: "Elemento", listDetail: "Aggiungi un dettaglio", listNote: "Aggiungi una nota", listMore: "Altre azioni", listDelete: "Elimina", listOpenLink: "Apri link", listEdit: (e2) => `Modifica ${e2}`, locale: "it" };
+  var dl = { myPick: "Minha escolha", recommended: "Recomendado", rangeLegend: "m\xEDn. \xB7 atual \xB7 m\xE1x.", noPhoto: "Sem foto", noData: "N\xE3o h\xE1 dados para mostrar.", noMatches: "Nenhum resultado.", chartData: "Ver os dados do gr\xE1fico", observation: "Observa\xE7\xE3o", observationNumber: (e2) => `Observa\xE7\xE3o ${e2}`, value: "Valor", noObservation: "Sem observa\xE7\xE3o", attribute: "Atributo", price: "Pre\xE7o", was: ", antes ", close: "Fechar", previousPhoto: "Foto anterior", nextPhoto: "Pr\xF3xima foto", photoCount: (e2, t) => `${e2} de ${t}`, photosOf: (e2) => `Fotos de ${e2}`, fullScreen: (e2) => `${e2}, tela cheia`, view: (e2) => `Ver ${e2}`, viewAt: (e2) => `Ver em ${e2}`, buy: "Vamos comprar", buyShort: "Comprar", sending: "Enviando\u2026", sentToInstinct: "Enviado ao Instinct", sent: "Enviado", soldOut: "Esgotado", retry: "Tentar de novo", copy: "Copiar", copied: "Copiado", copyFailed: "C\xF3pia bloqueada", choose: (e2) => `Selecione ${Q(e2)}`, chooseToCheckStock: (e2) => `Selecione ${Q(e2)} para ver o estoque`, soldOutIn: (e2) => `Esgotado em ${e2}`, onlyLeftIn: (e2, t) => `S\xF3 restam ${e2} em ${t}`, inStockIn: (e2) => `Dispon\xEDvel em ${e2}`, inStock: (e2) => `${e2} dispon\xEDvel`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "esgotados" : "esgotado"}`, valueSoldOut: (e2, t) => `${e2}, esgotado${t ? ` em ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} em ${t}`, andMore: (e2) => ` e mais ${e2}`, loadingState: "Carregando o que foi salvo\u2026", savingState: "Salvando\u2026", savedState: "Salvo neste dispositivo", unsavedState: "N\xE3o salvo. As altera\xE7\xF5es duram s\xF3 enquanto este File estiver aberto.", wakeAccepted: "Enviado ao seu agente", wakeWait: (e2) => `Aguarde ${e2} segundos e tente de novo.`, wakeRetryNow: "Voc\xEA j\xE1 pode tentar de novo.", wakeUnconfirmed: "Entrega n\xE3o confirmada. Tente de novo para verificar sem enviar duas vezes.", wakeForbidden: "Entre como dono do File para enviar isto ao seu agente.", wakeCanceled: "Esta solicita\xE7\xE3o foi cancelada. Voc\xEA pode enviar uma nova.", wakeFailed: "N\xE3o foi poss\xEDvel enviar esta solicita\xE7\xE3o.", wakeUnavailable: "As a\xE7\xF5es do agente n\xE3o est\xE3o dispon\xEDveis aqui.", listAdd: "Adicionar um item", listItem: "Item", listDetail: "Adicionar um detalhe", listNote: "Adicionar uma nota", listMore: "Mais a\xE7\xF5es", listDelete: "Excluir", listOpenLink: "Abrir link", listEdit: (e2) => `Editar ${e2}`, locale: "pt" };
+  var pl = { myPick: "La meva tria", recommended: "Recomanat", rangeLegend: "m\xEDn. \xB7 actual \xB7 m\xE0x.", noPhoto: "Sense foto", noData: "No hi ha dades per mostrar.", noMatches: "Cap resultat.", chartData: "Mostra les dades del gr\xE0fic", observation: "Observaci\xF3", observationNumber: (e2) => `Observaci\xF3 ${e2}`, value: "Valor", noObservation: "Sense observaci\xF3", attribute: "Atribut", price: "Preu", was: ", abans ", close: "Tanca", previousPhoto: "Foto anterior", nextPhoto: "Foto seg\xFCent", photoCount: (e2, t) => `${e2} de ${t}`, photosOf: (e2) => `Fotos de ${e2}`, fullScreen: (e2) => `${e2}, pantalla completa`, view: (e2) => `Mostra ${e2}`, viewAt: (e2) => `Mostra a ${e2}`, buy: "Comprem-ho", buyShort: "Compra", sending: "S\u2019est\xE0 enviant\u2026", sentToInstinct: "Enviat a Instinct", sent: "Enviat", soldOut: "Esgotat", retry: "Torna-ho a provar", copy: "Copia", copied: "Copiat", copyFailed: "No s\u2019ha pogut copiar", choose: (e2) => `Tria ${Q(e2)}`, chooseToCheckStock: (e2) => `Tria ${Q(e2)} per veure la disponibilitat`, soldOutIn: (e2) => `Esgotat en ${e2}`, onlyLeftIn: (e2, t) => `Nom\xE9s en queden ${e2} en ${t}`, inStockIn: (e2) => `Disponible en ${e2}`, inStock: (e2) => `${e2} disponible`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "esgotats" : "esgotat"}`, valueSoldOut: (e2, t) => `${e2}, esgotat${t ? ` en ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} en ${t}`, andMore: (e2) => ` i ${e2} m\xE9s`, loadingState: "S\u2019est\xE0 carregant l\u2019estat desat\u2026", savingState: "S\u2019est\xE0 desant\u2026", savedState: "Desat en aquest dispositiu", unsavedState: "No desat. Els canvis nom\xE9s duren mentre aquest File estigui obert.", wakeAccepted: "Enviat al teu agent", wakeWait: (e2) => `Espera ${e2} segons i torna-ho a provar.`, wakeRetryNow: "Ja ho pots tornar a provar.", wakeUnconfirmed: "Lliurament no confirmat. Torna-ho a provar per comprovar-ho sense enviar-ho dues vegades.", wakeForbidden: "Inicia la sessi\xF3 com a propietari del File per enviar-ho al teu agent.", wakeCanceled: "S\u2019ha cancel\xB7lat aquesta sol\xB7licitud. Pots enviar-ne una de nova.", wakeFailed: "No s\u2019ha pogut enviar aquesta sol\xB7licitud.", wakeUnavailable: "Les accions de l\u2019agent no estan disponibles aqu\xED.", listAdd: "Afegeix un element", listItem: "Element", listDetail: "Afegeix un detall", listNote: "Afegeix una nota", listMore: "M\xE9s accions", listDelete: "Suprimeix", listOpenLink: "Obre l\u2019enlla\xE7", listEdit: (e2) => `Edita ${e2}`, locale: "ca" };
+  var fl = { myPick: "Mijn keuze", recommended: "Aanbevolen", rangeLegend: "laag \xB7 nu \xB7 hoog", noPhoto: "Geen foto", noData: "Geen gegevens om te tonen.", noMatches: "Geen resultaten.", chartData: "Grafiekgegevens bekijken", observation: "Meting", observationNumber: (e2) => `Meting ${e2}`, value: "Waarde", noObservation: "Geen meting", attribute: "Kenmerk", price: "Prijs", was: ", was ", close: "Sluiten", previousPhoto: "Vorige foto", nextPhoto: "Volgende foto", photoCount: (e2, t) => `${e2} van ${t}`, photosOf: (e2) => `Foto\u2019s van ${e2}`, fullScreen: (e2) => `${e2}, volledig scherm`, view: (e2) => `${e2} bekijken`, viewAt: (e2) => `Bekijken bij ${e2}`, buy: "Laten we dit kopen", buyShort: "Kopen", sending: "Versturen\u2026", sentToInstinct: "Naar Instinct gestuurd", sent: "Verstuurd", soldOut: "Uitverkocht", retry: "Opnieuw", copy: "Kopi\xEBren", copied: "Gekopieerd", copyFailed: "Kopi\xEBren geblokkeerd", choose: (e2) => `Kies ${Q(e2)}`, chooseToCheckStock: (e2) => `Kies ${Q(e2)} om de voorraad te zien`, soldOutIn: (e2) => `Uitverkocht in ${e2}`, onlyLeftIn: (e2, t) => `Nog maar ${e2} in ${t}`, inStockIn: (e2) => `Op voorraad in ${e2}`, inStock: (e2) => `${e2} op voorraad`, valuesSoldOut: (e2) => `${e2.join(", ")} uitverkocht`, valueSoldOut: (e2, t) => `${e2}, uitverkocht${t ? ` in ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} in ${t}`, andMore: (e2) => ` en nog ${e2}`, loadingState: "Opgeslagen stand laden\u2026", savingState: "Opslaan\u2026", savedState: "Opgeslagen op dit apparaat", unsavedState: "Niet opgeslagen. Wijzigingen blijven alleen zolang dit File open is.", wakeAccepted: "Naar je agent gestuurd", wakeWait: (e2) => `Wacht ${e2} seconden en probeer het dan opnieuw.`, wakeRetryNow: "Je kunt het nu opnieuw proberen.", wakeUnconfirmed: "Bezorging niet bevestigd. Probeer opnieuw om te controleren zonder dubbel te versturen.", wakeForbidden: "Log in als eigenaar van dit File om dit naar je agent te sturen.", wakeCanceled: "Dit verzoek is geannuleerd. Je kunt een nieuw verzoek sturen.", wakeFailed: "Dit verzoek kon niet worden verstuurd.", wakeUnavailable: "Agentacties zijn hier niet beschikbaar.", listAdd: "Item toevoegen", listItem: "Item", listDetail: "Detail toevoegen", listNote: "Notitie toevoegen", listMore: "Meer acties", listDelete: "Verwijderen", listOpenLink: "Link openen", listEdit: (e2) => `${e2} bewerken`, locale: "nl" };
+  var ml = { myPick: "Alegerea mea", recommended: "Recomandat", rangeLegend: "min. \xB7 acum \xB7 max.", noPhoto: "F\u0103r\u0103 fotografie", noData: "Nu exist\u0103 date de afi\u0219at.", noMatches: "Niciun rezultat.", chartData: "Vezi datele graficului", observation: "Observa\u021Bie", observationNumber: (e2) => `Observa\u021Bia ${e2}`, value: "Valoare", noObservation: "F\u0103r\u0103 observa\u021Bie", attribute: "Atribut", price: "Pre\u021B", was: ", \xEEnainte ", close: "\xCEnchide", previousPhoto: "Fotografia anterioar\u0103", nextPhoto: "Fotografia urm\u0103toare", photoCount: (e2, t) => `${e2} din ${t}`, photosOf: (e2) => `Fotografii cu ${e2}`, fullScreen: (e2) => `${e2}, ecran complet`, view: (e2) => `Vezi ${e2}`, viewAt: (e2) => `Vezi la ${e2}`, buy: "Hai s\u0103-l cump\u0103r\u0103m", buyShort: "Cump\u0103r\u0103", sending: "Se trimite\u2026", sentToInstinct: "Trimis la Instinct", sent: "Trimis", soldOut: "Epuizat", retry: "Re\xEEncearc\u0103", copy: "Copiaz\u0103", copied: "Copiat", copyFailed: "Copiere blocat\u0103", choose: (e2) => `Alege ${Q(e2)}`, chooseToCheckStock: (e2) => `Alege ${Q(e2)} ca s\u0103 vezi stocul`, soldOutIn: (e2) => `Epuizat \xEEn ${e2}`, onlyLeftIn: (e2, t) => `Doar ${e2} r\u0103mase \xEEn ${t}`, inStockIn: (e2) => `\xCEn stoc \xEEn ${e2}`, inStock: (e2) => `${e2} \xEEn stoc`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "epuizate" : "epuizat"}`, valueSoldOut: (e2, t) => `${e2}, epuizat${t ? ` \xEEn ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} \xEEn ${t}`, andMore: (e2) => ` \u0219i \xEEnc\u0103 ${e2}`, loadingState: "Se \xEEncarc\u0103 starea salvat\u0103\u2026", savingState: "Se salveaz\u0103\u2026", savedState: "Salvat pe acest dispozitiv", unsavedState: "Nesalvat. Modific\u0103rile r\u0103m\xE2n doar c\xE2t timp acest File e deschis.", wakeAccepted: "Trimis agentului t\u0103u", wakeWait: (e2) => `A\u0219teapt\u0103 ${e2} secunde, apoi re\xEEncearc\u0103.`, wakeRetryNow: "Po\u021Bi re\xEEncerca acum.", wakeUnconfirmed: "Livrare neconfirmat\u0103. Re\xEEncearc\u0103 pentru a verifica f\u0103r\u0103 a trimite de dou\u0103 ori.", wakeForbidden: "Conecteaz\u0103-te ca proprietar al File-ului ca s\u0103-l trimi\u021Bi agentului t\u0103u.", wakeCanceled: "Cererea a fost anulat\u0103. Po\u021Bi trimite una nou\u0103.", wakeFailed: "Cererea nu a putut fi trimis\u0103.", wakeUnavailable: "Ac\u021Biunile agentului nu sunt disponibile aici.", listAdd: "Adaug\u0103 un element", listItem: "Element", listDetail: "Adaug\u0103 un detaliu", listNote: "Adaug\u0103 o not\u0103", listMore: "Mai multe ac\u021Biuni", listDelete: "\u0218terge", listOpenLink: "Deschide linkul", listEdit: (e2) => `Editeaz\u0103 ${e2}`, locale: "ro" };
+  var hl = { myPick: "\u041C\u043E\u0439 \u0432\u044B\u0431\u043E\u0440", recommended: "\u0420\u0435\u043A\u043E\u043C\u0435\u043D\u0434\u0443\u044E", rangeLegend: "\u043C\u0438\u043D. \xB7 \u0441\u0435\u0439\u0447\u0430\u0441 \xB7 \u043C\u0430\u043A\u0441.", noPhoto: "\u041D\u0435\u0442 \u0444\u043E\u0442\u043E", noData: "\u041D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445.", noMatches: "\u041D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E.", chartData: "\u0414\u0430\u043D\u043D\u044B\u0435 \u0433\u0440\u0430\u0444\u0438\u043A\u0430", observation: "\u041D\u0430\u0431\u043B\u044E\u0434\u0435\u043D\u0438\u0435", observationNumber: (e2) => `\u041D\u0430\u0431\u043B\u044E\u0434\u0435\u043D\u0438\u0435 ${e2}`, value: "\u0417\u043D\u0430\u0447\u0435\u043D\u0438\u0435", noObservation: "\u041D\u0435\u0442 \u043D\u0430\u0431\u043B\u044E\u0434\u0435\u043D\u0438\u044F", attribute: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440", price: "\u0426\u0435\u043D\u0430", was: ", \u0431\u044B\u043B\u043E ", close: "\u0417\u0430\u043A\u0440\u044B\u0442\u044C", previousPhoto: "\u041F\u0440\u0435\u0434\u044B\u0434\u0443\u0449\u0435\u0435 \u0444\u043E\u0442\u043E", nextPhoto: "\u0421\u043B\u0435\u0434\u0443\u044E\u0449\u0435\u0435 \u0444\u043E\u0442\u043E", photoCount: (e2, t) => `${e2} \u0438\u0437 ${t}`, photosOf: (e2) => `\u0424\u043E\u0442\u043E: ${e2}`, fullScreen: (e2) => `${e2}, \u043D\u0430 \u0432\u0435\u0441\u044C \u044D\u043A\u0440\u0430\u043D`, view: (e2) => `\u041E\u0442\u043A\u0440\u044B\u0442\u044C ${e2}`, viewAt: (e2) => `\u0421\u043C\u043E\u0442\u0440\u0435\u0442\u044C \u043D\u0430 ${e2}`, buy: "\u0414\u0430\u0432\u0430\u0439 \u043A\u0443\u043F\u0438\u043C", buyShort: "\u041A\u0443\u043F\u0438\u0442\u044C", sending: "\u041E\u0442\u043F\u0440\u0430\u0432\u043A\u0430\u2026", sentToInstinct: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E \u0432 Instinct", sent: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E", soldOut: "\u041D\u0435\u0442 \u0432 \u043D\u0430\u043B\u0438\u0447\u0438\u0438", retry: "\u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C", copy: "\u041A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C", copied: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u043E", copyFailed: "\u041A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435 \u0437\u0430\u0431\u043B\u043E\u043A\u0438\u0440\u043E\u0432\u0430\u043D\u043E", choose: (e2) => `\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 ${Q(e2)}`, chooseToCheckStock: (e2) => `\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 ${Q(e2)}, \u0447\u0442\u043E\u0431\u044B \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u043D\u0430\u043B\u0438\u0447\u0438\u0435`, soldOutIn: (e2) => `\u041D\u0435\u0442 \u0432 \u043D\u0430\u043B\u0438\u0447\u0438\u0438: ${e2}`, onlyLeftIn: (e2, t) => `\u041E\u0441\u0442\u0430\u043B\u043E\u0441\u044C ${e2}: ${t}`, inStockIn: (e2) => `\u0412 \u043D\u0430\u043B\u0438\u0447\u0438\u0438: ${e2}`, inStock: (e2) => `${e2} \u0432 \u043D\u0430\u043B\u0438\u0447\u0438\u0438`, valuesSoldOut: (e2) => `${e2.join(", ")} \u043D\u0435\u0442 \u0432 \u043D\u0430\u043B\u0438\u0447\u0438\u0438`, valueSoldOut: (e2, t) => `${e2}, \u043D\u0435\u0442 \u0432 \u043D\u0430\u043B\u0438\u0447\u0438\u0438${t ? ` (${t})` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2}: ${t}`, andMore: (e2) => ` \u0438 \u0435\u0449\u0451 ${e2}`, loadingState: "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u043E\u0433\u043E\u2026", savingState: "\u0421\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u0438\u0435\u2026", savedState: "\u0421\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u043E \u043D\u0430 \u044D\u0442\u043E\u043C \u0443\u0441\u0442\u0440\u043E\u0439\u0441\u0442\u0432\u0435", unsavedState: "\u041D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u043E. \u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u044F \u0434\u0435\u0439\u0441\u0442\u0432\u0443\u044E\u0442, \u043F\u043E\u043A\u0430 \u044D\u0442\u043E\u0442 File \u043E\u0442\u043A\u0440\u044B\u0442.", wakeAccepted: "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E \u0432\u0430\u0448\u0435\u043C\u0443 \u0430\u0433\u0435\u043D\u0442\u0443", wakeWait: (e2) => `\u041F\u043E\u0434\u043E\u0436\u0434\u0438\u0442\u0435 ${e2} \u0441 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.`, wakeRetryNow: "\u041C\u043E\u0436\u043D\u043E \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C.", wakeUnconfirmed: "\u0414\u043E\u0441\u0442\u0430\u0432\u043A\u0430 \u043D\u0435 \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u0430. \u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435, \u0447\u0442\u043E\u0431\u044B \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0431\u0435\u0437 \u043F\u043E\u0432\u0442\u043E\u0440\u043D\u043E\u0439 \u043E\u0442\u043F\u0440\u0430\u0432\u043A\u0438.", wakeForbidden: "\u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u043A\u0430\u043A \u0432\u043B\u0430\u0434\u0435\u043B\u0435\u0446 File, \u0447\u0442\u043E\u0431\u044B \u043E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u044D\u0442\u043E \u0430\u0433\u0435\u043D\u0442\u0443.", wakeCanceled: "\u0417\u0430\u043F\u0440\u043E\u0441 \u043E\u0442\u043C\u0435\u043D\u0451\u043D. \u041C\u043E\u0436\u043D\u043E \u043E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u043D\u043E\u0432\u044B\u0439.", wakeFailed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u0437\u0430\u043F\u0440\u043E\u0441.", wakeUnavailable: "\u0414\u0435\u0439\u0441\u0442\u0432\u0438\u044F \u0430\u0433\u0435\u043D\u0442\u0430 \u0437\u0434\u0435\u0441\u044C \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u044B.", listAdd: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u043F\u0443\u043D\u043A\u0442", listItem: "\u041F\u0443\u043D\u043A\u0442", listDetail: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u043F\u043E\u0434\u0440\u043E\u0431\u043D\u043E\u0441\u0442\u044C", listNote: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0437\u0430\u043C\u0435\u0442\u043A\u0443", listMore: "\u0414\u0440\u0443\u0433\u0438\u0435 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044F", listDelete: "\u0423\u0434\u0430\u043B\u0438\u0442\u044C", listOpenLink: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443", listEdit: (e2) => `\u0418\u0437\u043C\u0435\u043D\u0438\u0442\u044C \xAB${e2}\xBB`, locale: "ru" };
+  var Si = { myPick: "\u05D4\u05D1\u05D7\u05D9\u05E8\u05D4 \u05E9\u05DC\u05D9", recommended: "\u05DE\u05D5\u05DE\u05DC\u05E5", rangeLegend: "\u05DE\u05D9\u05E0\u05D9\u05DE\u05D5\u05DD \xB7 \u05E2\u05DB\u05E9\u05D9\u05D5 \xB7 \u05DE\u05E7\u05E1\u05D9\u05DE\u05D5\u05DD", noPhoto: "\u05D0\u05D9\u05DF \u05EA\u05DE\u05D5\u05E0\u05D4", noData: "\u05D0\u05D9\u05DF \u05E0\u05EA\u05D5\u05E0\u05D9\u05DD \u05DC\u05D4\u05E6\u05D2\u05D4.", noMatches: "\u05D0\u05D9\u05DF \u05EA\u05D5\u05E6\u05D0\u05D5\u05EA.", chartData: "\u05D4\u05E6\u05D2\u05EA \u05E0\u05EA\u05D5\u05E0\u05D9 \u05D4\u05EA\u05E8\u05E9\u05D9\u05DD", observation: "\u05DE\u05D3\u05D9\u05D3\u05D4", observationNumber: (e2) => `\u05DE\u05D3\u05D9\u05D3\u05D4 ${e2}`, value: "\u05E2\u05E8\u05DA", noObservation: "\u05D0\u05D9\u05DF \u05DE\u05D3\u05D9\u05D3\u05D4", attribute: "\u05DE\u05D0\u05E4\u05D9\u05D9\u05DF", price: "\u05DE\u05D7\u05D9\u05E8", was: ", \u05D1\u05DE\u05E7\u05D5\u05DD ", close: "\u05E1\u05D2\u05D9\u05E8\u05D4", previousPhoto: "\u05D4\u05EA\u05DE\u05D5\u05E0\u05D4 \u05D4\u05E7\u05D5\u05D3\u05DE\u05EA", nextPhoto: "\u05D4\u05EA\u05DE\u05D5\u05E0\u05D4 \u05D4\u05D1\u05D0\u05D4", photoCount: (e2, t) => `${e2} \u05DE\u05EA\u05D5\u05DA ${t}`, photosOf: (e2) => `\u05EA\u05DE\u05D5\u05E0\u05D5\u05EA \u05E9\u05DC ${e2}`, fullScreen: (e2) => `${e2}, \u05DE\u05E1\u05DA \u05DE\u05DC\u05D0`, view: (e2) => `\u05D4\u05E6\u05D2\u05EA ${e2}`, viewAt: (e2) => `\u05DC\u05E6\u05E4\u05D9\u05D9\u05D4 \u05D1-${e2}`, buy: "\u05D1\u05D5\u05D0\u05D5 \u05E0\u05E7\u05E0\u05D4 \u05D0\u05EA \u05D6\u05D4", buyShort: "\u05DC\u05E7\u05E0\u05D5\u05EA", sending: "\u05E9\u05D5\u05DC\u05D7\u2026", sentToInstinct: "\u05E0\u05E9\u05DC\u05D7 \u05DC-Instinct", sent: "\u05E0\u05E9\u05DC\u05D7", soldOut: "\u05D0\u05D6\u05DC \u05DE\u05D4\u05DE\u05DC\u05D0\u05D9", retry: "\u05DC\u05E0\u05E1\u05D5\u05EA \u05E9\u05D5\u05D1", copy: "\u05D4\u05E2\u05EA\u05E7\u05D4", copied: "\u05D4\u05D5\u05E2\u05EA\u05E7", copyFailed: "\u05D4\u05D4\u05E2\u05EA\u05E7\u05D4 \u05E0\u05D7\u05E1\u05DE\u05D4", choose: (e2) => `\u05D1\u05D7\u05E8\u05D5 ${e2}`, chooseToCheckStock: (e2) => `\u05D1\u05D7\u05E8\u05D5 ${e2} \u05DB\u05D3\u05D9 \u05DC\u05D1\u05D3\u05D5\u05E7 \u05DE\u05DC\u05D0\u05D9`, soldOutIn: (e2) => `\u05D0\u05D6\u05DC \u05DE\u05D4\u05DE\u05DC\u05D0\u05D9 \u05D1-${e2}`, onlyLeftIn: (e2, t) => `\u05E0\u05E9\u05D0\u05E8\u05D5 \u05E8\u05E7 ${e2} \u05D1-${t}`, inStockIn: (e2) => `\u05D1\u05DE\u05DC\u05D0\u05D9 \u05D1-${e2}`, inStock: (e2) => `${e2} \u05D1\u05DE\u05DC\u05D0\u05D9`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "\u05D0\u05D6\u05DC\u05D5" : "\u05D0\u05D6\u05DC"}`, valueSoldOut: (e2, t) => `${e2}, \u05D0\u05D6\u05DC \u05DE\u05D4\u05DE\u05DC\u05D0\u05D9${t ? ` \u05D1-${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} \u05D1-${t}`, andMore: (e2) => ` \u05D5\u05E2\u05D5\u05D3 ${e2}`, loadingState: "\u05D8\u05D5\u05E2\u05DF \u05D0\u05EA \u05DE\u05D4 \u05E9\u05E0\u05E9\u05DE\u05E8\u2026", savingState: "\u05E9\u05D5\u05DE\u05E8\u2026", savedState: "\u05E0\u05E9\u05DE\u05E8 \u05D1\u05DE\u05DB\u05E9\u05D9\u05E8 \u05D4\u05D6\u05D4", unsavedState: "\u05DC\u05D0 \u05E0\u05E9\u05DE\u05E8. \u05D4\u05E9\u05D9\u05E0\u05D5\u05D9\u05D9\u05DD \u05E0\u05E9\u05D0\u05E8\u05D9\u05DD \u05E8\u05E7 \u05DB\u05DC \u05E2\u05D5\u05D3 \u05D4-File \u05E4\u05EA\u05D5\u05D7.", wakeAccepted: "\u05E0\u05E9\u05DC\u05D7 \u05DC\u05E1\u05D5\u05DB\u05DF \u05E9\u05DC\u05DA", wakeWait: (e2) => `\u05D9\u05E9 \u05DC\u05D4\u05DE\u05EA\u05D9\u05DF ${e2} \u05E9\u05E0\u05D9\u05D5\u05EA \u05D5\u05DC\u05E0\u05E1\u05D5\u05EA \u05E9\u05D5\u05D1.`, wakeRetryNow: "\u05D0\u05E4\u05E9\u05E8 \u05DC\u05E0\u05E1\u05D5\u05EA \u05E9\u05D5\u05D1 \u05E2\u05DB\u05E9\u05D9\u05D5.", wakeUnconfirmed: "\u05D4\u05DE\u05E1\u05D9\u05E8\u05D4 \u05DC\u05D0 \u05D0\u05D5\u05E9\u05E8\u05D4. \u05D0\u05E4\u05E9\u05E8 \u05DC\u05E0\u05E1\u05D5\u05EA \u05E9\u05D5\u05D1 \u05DB\u05D3\u05D9 \u05DC\u05D1\u05D3\u05D5\u05E7 \u05D1\u05DC\u05D9 \u05DC\u05E9\u05DC\u05D5\u05D7 \u05E4\u05E2\u05DE\u05D9\u05D9\u05DD.", wakeForbidden: "\u05D9\u05E9 \u05DC\u05D4\u05EA\u05D7\u05D1\u05E8 \u05DB\u05D1\u05E2\u05DC\u05D9\u05DD \u05E9\u05DC \u05D4-File \u05DB\u05D3\u05D9 \u05DC\u05E9\u05DC\u05D5\u05D7 \u05D0\u05EA \u05D6\u05D4 \u05DC\u05E1\u05D5\u05DB\u05DF \u05E9\u05DC\u05DA.", wakeCanceled: "\u05D4\u05D1\u05E7\u05E9\u05D4 \u05D1\u05D5\u05D8\u05DC\u05D4. \u05D0\u05E4\u05E9\u05E8 \u05DC\u05E9\u05DC\u05D5\u05D7 \u05D1\u05E7\u05E9\u05D4 \u05D7\u05D3\u05E9\u05D4.", wakeFailed: "\u05DC\u05D0 \u05D4\u05E6\u05DC\u05D7\u05E0\u05D5 \u05DC\u05E9\u05DC\u05D5\u05D7 \u05D0\u05EA \u05D4\u05D1\u05E7\u05E9\u05D4.", wakeUnavailable: "\u05E4\u05E2\u05D5\u05DC\u05D5\u05EA \u05D4\u05E1\u05D5\u05DB\u05DF \u05DC\u05D0 \u05D6\u05DE\u05D9\u05E0\u05D5\u05EA \u05DB\u05D0\u05DF.", listAdd: "\u05D4\u05D5\u05E1\u05E4\u05EA \u05E4\u05E8\u05D9\u05D8", listItem: "\u05E4\u05E8\u05D9\u05D8", listDetail: "\u05D4\u05D5\u05E1\u05E4\u05EA \u05E4\u05E8\u05D8", listNote: "\u05D4\u05D5\u05E1\u05E4\u05EA \u05D4\u05E2\u05E8\u05D4", listMore: "\u05E4\u05E2\u05D5\u05DC\u05D5\u05EA \u05E0\u05D5\u05E1\u05E4\u05D5\u05EA", listDelete: "\u05DE\u05D7\u05D9\u05E7\u05D4", listOpenLink: "\u05E4\u05EA\u05D9\u05D7\u05EA \u05D4\u05E7\u05D9\u05E9\u05D5\u05E8", listEdit: (e2) => `\u05E2\u05E8\u05D9\u05DB\u05EA ${e2}`, locale: "he" };
+  var gl = { myPick: "\u0627\u062E\u062A\u064A\u0627\u0631\u064A", recommended: "\u0645\u0648\u0635\u0649 \u0628\u0647", rangeLegend: "\u0627\u0644\u0623\u062F\u0646\u0649 \xB7 \u0627\u0644\u062D\u0627\u0644\u064A \xB7 \u0627\u0644\u0623\u0639\u0644\u0649", noPhoto: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0648\u0631\u0629", noData: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0628\u064A\u0627\u0646\u0627\u062A \u0644\u0639\u0631\u0636\u0647\u0627.", noMatches: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u062A\u0627\u0626\u062C.", chartData: "\u0639\u0631\u0636 \u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0631\u0633\u0645", observation: "\u0642\u064A\u0627\u0633", observationNumber: (e2) => `\u0627\u0644\u0642\u064A\u0627\u0633 ${e2}`, value: "\u0627\u0644\u0642\u064A\u0645\u0629", noObservation: "\u0644\u0627 \u064A\u0648\u062C\u062F \u0642\u064A\u0627\u0633", attribute: "\u0627\u0644\u062E\u0627\u0635\u064A\u0629", price: "\u0627\u0644\u0633\u0639\u0631", was: "\u060C \u0628\u062F\u0644\u064B\u0627 \u0645\u0646 ", close: "\u0625\u063A\u0644\u0627\u0642", previousPhoto: "\u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629", nextPhoto: "\u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u062A\u0627\u0644\u064A\u0629", photoCount: (e2, t) => `${e2} \u0645\u0646 ${t}`, photosOf: (e2) => `\u0635\u0648\u0631 ${e2}`, fullScreen: (e2) => `${e2}\u060C \u0645\u0644\u0621 \u0627\u0644\u0634\u0627\u0634\u0629`, view: (e2) => `\u0639\u0631\u0636 ${e2}`, viewAt: (e2) => `\u0639\u0631\u0636 \u0644\u062F\u0649 ${e2}`, buy: "\u0644\u0646\u0634\u062A\u0631\u0650 \u0647\u0630\u0627", buyShort: "\u0634\u0631\u0627\u0621", sending: "\u062C\u0627\u0631\u064D \u0627\u0644\u0625\u0631\u0633\u0627\u0644\u2026", sentToInstinct: "\u0623\u064F\u0631\u0633\u0644 \u0625\u0644\u0649 Instinct", sent: "\u0623\u064F\u0631\u0633\u0644", soldOut: "\u0646\u0641\u062F", retry: "\u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629", copy: "\u0646\u0633\u062E", copied: "\u062A\u0645 \u0627\u0644\u0646\u0633\u062E", copyFailed: "\u062A\u0639\u0630\u0651\u0631 \u0627\u0644\u0646\u0633\u062E", choose: (e2) => `\u0627\u062E\u062A\u0631 ${e2}`, chooseToCheckStock: (e2) => `\u0627\u062E\u062A\u0631 ${e2} \u0644\u0644\u062A\u062D\u0642\u0642 \u0645\u0646 \u0627\u0644\u062A\u0648\u0641\u0631`, soldOutIn: (e2) => `\u0646\u0641\u062F \u0641\u064A ${e2}`, onlyLeftIn: (e2, t) => `\u0628\u0642\u064A ${e2} \u0641\u0642\u0637 \u0641\u064A ${t}`, inStockIn: (e2) => `\u0645\u062A\u0648\u0641\u0631 \u0641\u064A ${e2}`, inStock: (e2) => `${e2} \u0645\u062A\u0648\u0641\u0631`, valuesSoldOut: (e2) => `${e2.join(", ")} ${e2.length > 1 ? "\u0646\u0641\u062F\u062A" : "\u0646\u0641\u062F"}`, valueSoldOut: (e2, t) => `${e2}\u060C \u0646\u0641\u062F${t ? ` \u0641\u064A ${t}` : ""}`, plural: ae2, optionIn: (e2, t) => `${e2} \u0641\u064A ${t}`, andMore: (e2) => ` \u0648${e2} \u0623\u062E\u0631\u0649`, loadingState: "\u062C\u0627\u0631\u064D \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u062D\u0627\u0644\u0629 \u0627\u0644\u0645\u062D\u0641\u0648\u0638\u0629\u2026", savingState: "\u062C\u0627\u0631\u064D \u0627\u0644\u062D\u0641\u0638\u2026", savedState: "\u0645\u062D\u0641\u0648\u0638 \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062C\u0647\u0627\u0632", unsavedState: "\u063A\u064A\u0631 \u0645\u062D\u0641\u0648\u0638. \u062A\u0628\u0642\u0649 \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0645\u0627 \u062F\u0627\u0645 \u0647\u0630\u0627 \u0627\u0644\u0640 File \u0645\u0641\u062A\u0648\u062D\u064B\u0627 \u0641\u0642\u0637.", wakeAccepted: "\u0623\u064F\u0631\u0633\u0644 \u0625\u0644\u0649 \u0648\u0643\u064A\u0644\u0643", wakeWait: (e2) => `\u0627\u0646\u062A\u0638\u0631 ${e2} \u062B\u0627\u0646\u064A\u0629\u060C \u062B\u0645 \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.`, wakeRetryNow: "\u064A\u0645\u0643\u0646\u0643 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0627\u0644\u0622\u0646.", wakeUnconfirmed: "\u0644\u0645 \u064A\u062A\u0623\u0643\u062F \u0627\u0644\u062A\u0633\u0644\u064A\u0645. \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629 \u0644\u0644\u062A\u062D\u0642\u0642 \u062F\u0648\u0646 \u0627\u0644\u0625\u0631\u0633\u0627\u0644 \u0645\u0631\u062A\u064A\u0646.", wakeForbidden: "\u0633\u062C\u0651\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0628\u0635\u0641\u062A\u0643 \u0645\u0627\u0644\u0643 \u0627\u0644\u0640 File \u0644\u0625\u0631\u0633\u0627\u0644 \u0647\u0630\u0627 \u0625\u0644\u0649 \u0648\u0643\u064A\u0644\u0643.", wakeCanceled: "\u0623\u064F\u0644\u063A\u064A \u0647\u0630\u0627 \u0627\u0644\u0637\u0644\u0628. \u064A\u0645\u0643\u0646\u0643 \u0625\u0631\u0633\u0627\u0644 \u0637\u0644\u0628 \u062C\u062F\u064A\u062F.", wakeFailed: "\u062A\u0639\u0630\u0651\u0631 \u0625\u0631\u0633\u0627\u0644 \u0647\u0630\u0627 \u0627\u0644\u0637\u0644\u0628.", wakeUnavailable: "\u0625\u062C\u0631\u0627\u0621\u0627\u062A \u0627\u0644\u0648\u0643\u064A\u0644 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629 \u0647\u0646\u0627.", listAdd: "\u0625\u0636\u0627\u0641\u0629 \u0639\u0646\u0635\u0631", listItem: "\u0639\u0646\u0635\u0631", listDetail: "\u0625\u0636\u0627\u0641\u0629 \u062A\u0641\u0635\u064A\u0644", listNote: "\u0625\u0636\u0627\u0641\u0629 \u0645\u0644\u0627\u062D\u0638\u0629", listMore: "\u0625\u062C\u0631\u0627\u0621\u0627\u062A \u0623\u062E\u0631\u0649", listDelete: "\u062D\u0630\u0641", listOpenLink: "\u0641\u062A\u062D \u0627\u0644\u0631\u0627\u0628\u0637", listEdit: (e2) => `\u062A\u0639\u062F\u064A\u0644 ${e2}`, locale: "ar" };
+  var vl = new Map(Object.entries({ en: gn, es: sl, fr: ll, de: cl, it: ul, pt: dl, ca: pl, nl: fl, ro: ml, ru: hl, he: Si, iw: Si, ar: gl }));
+  function fr(e2) {
+    return vl.get((e2 ?? "").toLowerCase().split("-")[0]) ?? gn;
+  }
+  var bl = /* @__PURE__ */ new Set(["he", "iw", "ar", "fa", "ur"]);
+  function vn(e2) {
+    return bl.has((e2 ?? "").toLowerCase().split("-")[0]) ? "rtl" : "auto";
+  }
+  var rt2 = (0, import_react4.createContext)(gn);
+  function R2() {
+    return (0, import_react4.useContext)(rt2);
+  }
+  function ot2(e2) {
+    let t = (0, import_react4.useContext)(rt2);
+    return e2 ? fr(e2) : t;
+  }
+  var xl = "root";
+  var wl = "Region";
+  var It = "Collection";
+  var Ft = "Item";
+  function Pi() {
+    return { values: {}, nodes: { [xl]: { type: wl, props: {}, children: [] } } };
+  }
+  function kl(e2, t) {
+    return Object.keys(e2.nodes).find((n) => e2.nodes[n].children.includes(t));
+  }
+  function Ri(e2, t) {
+    let n = e2[t];
+    delete e2[t];
+    for (let r of n.children) Ri(e2, r);
+  }
+  function Vt(e2, t) {
+    if (t.op === "set") return { ...e2, values: { ...e2.values, [t.key]: t.value } };
+    if (t.op === "add") {
+      if (e2.nodes[t.id]) return e2;
+      let o = { ...e2.nodes, [t.id]: { type: t.type, props: t.props ?? {}, children: [] } };
+      if (!t.parent) return { ...e2, nodes: o };
+      let i = e2.nodes[t.parent], a = t.after ? i.children.indexOf(t.after) + 1 : i.children.length;
+      return o[t.parent] = { ...i, children: [...i.children.slice(0, a), t.id, ...i.children.slice(a)] }, { ...e2, nodes: o };
+    }
+    if (t.op === "update") {
+      let o = { ...e2.nodes[t.id].props };
+      for (let [i, a] of Object.entries(t.props)) a === null ? delete o[i] : o[i] = a;
+      return { ...e2, nodes: { ...e2.nodes, [t.id]: { ...e2.nodes[t.id], props: o } } };
+    }
+    if (!e2.nodes[t.id]) return e2;
+    let n = { ...e2.nodes }, r = kl(e2, t.id);
+    return r && (n[r] = { ...n[r], children: n[r].children.filter((o) => o !== t.id) }), Ri(n, t.id), { ...e2, nodes: n };
+  }
+  function He2(e2, t) {
+    return e2 == null || t == null ? NaN : e2 < t ? -1 : e2 > t ? 1 : e2 >= t ? 0 : NaN;
+  }
+  function hr(e2, t) {
+    return e2 == null || t == null ? NaN : t < e2 ? -1 : t > e2 ? 1 : t >= e2 ? 0 : NaN;
+  }
+  function wn(e2) {
+    let t, n, r;
+    e2.length !== 2 ? (t = He2, n = (s, l2) => He2(e2(s), l2), r = (s, l2) => e2(s) - l2) : (t = e2 === He2 || e2 === hr ? e2 : Ll, n = e2, r = e2);
+    function o(s, l2, c = 0, u = s.length) {
+      if (c < u) {
+        if (t(l2, l2) !== 0) return u;
+        do {
+          let d = c + u >>> 1;
+          n(s[d], l2) < 0 ? c = d + 1 : u = d;
+        } while (c < u);
       }
+      return c;
     }
-  }
-  function decodeRouteErrorResponseDigest(digest) {
-    if (digest.startsWith(
-      `${ERROR_DIGEST_BASE}:${ERROR_DIGEST_ROUTE_ERROR_RESPONSE}:{`
-    )) {
-      try {
-        let parsed = JSON.parse(digest.slice(40));
-        if (typeof parsed === "object" && parsed && typeof parsed.status === "number" && typeof parsed.statusText === "string") {
-          return new ErrorResponseImpl(
-            parsed.status,
-            parsed.statusText,
-            parsed.data
-          );
-        }
-      } catch {
+    function i(s, l2, c = 0, u = s.length) {
+      if (c < u) {
+        if (t(l2, l2) !== 0) return u;
+        do {
+          let d = c + u >>> 1;
+          n(s[d], l2) <= 0 ? c = d + 1 : u = d;
+        } while (c < u);
       }
+      return c;
     }
-  }
-  function useHref(to, { relative } = {}) {
-    invariant(
-      useInRouterContext(),
-      // TODO: This error is probably because they somehow have 2 versions of the
-      // router loaded. We can help them understand how to avoid that.
-      `useHref() may be used only in the context of a <Router> component.`
-    );
-    let { basename, navigator: navigator2 } = React2.useContext(NavigationContext);
-    let { hash, pathname, search } = useResolvedPath(to, { relative });
-    let joinedPathname = pathname;
-    if (basename !== "/") {
-      joinedPathname = pathname === "/" ? basename : joinPaths([basename, pathname]);
+    function a(s, l2, c = 0, u = s.length) {
+      let d = o(s, l2, c, u - 1);
+      return d > c && r(s[d - 1], l2) > -r(s[d], l2) ? d - 1 : d;
     }
-    return navigator2.createHref({ pathname: joinedPathname, search, hash });
+    return { left: o, center: a, right: i };
   }
-  function useInRouterContext() {
-    return React2.useContext(LocationContext) != null;
+  function Ll() {
+    return 0;
   }
-  function useLocation() {
-    invariant(
-      useInRouterContext(),
-      // TODO: This error is probably because they somehow have 2 versions of the
-      // router loaded. We can help them understand how to avoid that.
-      `useLocation() may be used only in the context of a <Router> component.`
-    );
-    return React2.useContext(LocationContext).location;
+  function gr(e2) {
+    return e2 === null ? NaN : +e2;
   }
-  var navigateEffectWarning = `You should call navigate() in a React.useEffect(), not when your component is first rendered.`;
-  function useIsomorphicLayoutEffect(cb) {
-    let isStatic = React2.useContext(NavigationContext).static;
-    if (!isStatic) {
-      React2.useLayoutEffect(cb);
+  var Ti = wn(He2);
+  var $i = Ti.right;
+  var Ml = Ti.left;
+  var Sl = wn(gr).center;
+  var vr = $i;
+  var it2 = class extends Map {
+    constructor(t, n = Pl) {
+      if (super(), Object.defineProperties(this, { _intern: { value: /* @__PURE__ */ new Map() }, _key: { value: n } }), t != null) for (let [r, o] of t) this.set(r, o);
     }
-  }
-  function useNavigate() {
-    let { isDataRoute } = React2.useContext(RouteContext);
-    return isDataRoute ? useNavigateStable() : useNavigateUnstable();
-  }
-  function useNavigateUnstable() {
-    invariant(
-      useInRouterContext(),
-      // TODO: This error is probably because they somehow have 2 versions of the
-      // router loaded. We can help them understand how to avoid that.
-      `useNavigate() may be used only in the context of a <Router> component.`
-    );
-    let dataRouterContext = React2.useContext(DataRouterContext);
-    let { basename, navigator: navigator2 } = React2.useContext(NavigationContext);
-    let { matches } = React2.useContext(RouteContext);
-    let { pathname: locationPathname } = useLocation();
-    let routePathnamesJson = JSON.stringify(getResolveToMatches(matches));
-    let activeRef = React2.useRef(false);
-    useIsomorphicLayoutEffect(() => {
-      activeRef.current = true;
-    });
-    let navigate = React2.useCallback(
-      (to, options = {}) => {
-        warning(activeRef.current, navigateEffectWarning);
-        if (!activeRef.current) return;
-        if (typeof to === "number") {
-          navigator2.go(to);
-          return;
-        }
-        let path = resolveTo(
-          to,
-          JSON.parse(routePathnamesJson),
-          locationPathname,
-          options.relative === "path"
-        );
-        if (dataRouterContext == null && basename !== "/") {
-          path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
-        }
-        validateNavigationTarget(
-          typeof to === "string" ? to : createPath(to),
-          navigator2.createHref(path),
-          getNavigatorCurrentUrl(navigator2),
-          "reject"
-        );
-        (!!options.replace ? navigator2.replace : navigator2.push)(
-          path,
-          options.state,
-          options
-        );
-      },
-      [
-        basename,
-        navigator2,
-        routePathnamesJson,
-        locationPathname,
-        dataRouterContext
-      ]
-    );
-    return navigate;
-  }
-  var OutletContext = React2.createContext(null);
-  function useResolvedPath(to, { relative } = {}) {
-    let { matches } = React2.useContext(RouteContext);
-    let { pathname: locationPathname } = useLocation();
-    let routePathnamesJson = JSON.stringify(getResolveToMatches(matches));
-    return React2.useMemo(
-      () => resolveTo(
-        to,
-        JSON.parse(routePathnamesJson),
-        locationPathname,
-        relative === "path"
-      ),
-      [to, routePathnamesJson, locationPathname, relative]
-    );
-  }
-  function useRoutesImpl(routes, locationArg, dataRouterOpts) {
-    invariant(
-      useInRouterContext(),
-      // TODO: This error is probably because they somehow have 2 versions of the
-      // router loaded. We can help them understand how to avoid that.
-      `useRoutes() may be used only in the context of a <Router> component.`
-    );
-    let { navigator: navigator2 } = React2.useContext(NavigationContext);
-    let { matches: parentMatches } = React2.useContext(RouteContext);
-    let routeMatch = parentMatches[parentMatches.length - 1];
-    let parentParams = routeMatch ? routeMatch.params : {};
-    let parentPathname = routeMatch ? routeMatch.pathname : "/";
-    let parentPathnameBase = routeMatch ? routeMatch.pathnameBase : "/";
-    let parentRoute = routeMatch && routeMatch.route;
-    if (ENABLE_DEV_WARNINGS) {
-      let parentPath = parentRoute && parentRoute.path || "";
-      warningOnce(
-        parentPathname,
-        !parentRoute || parentPath.endsWith("*") || parentPath.endsWith("*?"),
-        `You rendered descendant <Routes> (or called \`useRoutes()\`) at "${parentPathname}" (under <Route path="${parentPath}">) but the parent route path has no trailing "*". This means if you navigate deeper, the parent won't match anymore and therefore the child routes will never render.
-
-Please change the parent <Route path="${parentPath}"> to <Route path="${parentPath === "/" ? "*" : `${parentPath}/*`}">.`
-      );
+    get(t) {
+      return super.get(Oi(this, t));
     }
-    let locationFromContext = useLocation();
-    let location;
-    if (locationArg) {
-      let parsedLocationArg = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
-      invariant(
-        parentPathnameBase === "/" || parsedLocationArg.pathname?.startsWith(parentPathnameBase),
-        `When overriding the location using \`<Routes location>\` or \`useRoutes(routes, location)\`, the location pathname must begin with the portion of the URL pathname that was matched by all parent routes. The current pathname base is "${parentPathnameBase}" but pathname "${parsedLocationArg.pathname}" was given in the \`location\` prop.`
-      );
-      location = parsedLocationArg;
+    has(t) {
+      return super.has(Oi(this, t));
+    }
+    set(t, n) {
+      return super.set(Cl(this, t), n);
+    }
+    delete(t) {
+      return super.delete(Nl(this, t));
+    }
+  };
+  function Oi({ _intern: e2, _key: t }, n) {
+    let r = t(n);
+    return e2.has(r) ? e2.get(r) : n;
+  }
+  function Cl({ _intern: e2, _key: t }, n) {
+    let r = t(n);
+    return e2.has(r) ? e2.get(r) : (e2.set(r, n), n);
+  }
+  function Nl({ _intern: e2, _key: t }, n) {
+    let r = t(n);
+    return e2.has(r) && (n = e2.get(r), e2.delete(r)), n;
+  }
+  function Pl(e2) {
+    return e2 !== null && typeof e2 == "object" ? e2.valueOf() : e2;
+  }
+  var br = Math.sqrt(50);
+  var yr = Math.sqrt(10);
+  var xr = Math.sqrt(2);
+  function kn(e2, t, n) {
+    var r, o = -1, i, a, s;
+    if (t = +t, e2 = +e2, n = +n, e2 === t && n > 0) return [e2];
+    if ((r = t < e2) && (i = e2, e2 = t, t = i), (s = Ln(e2, t, n)) === 0 || !isFinite(s)) return [];
+    if (s > 0) {
+      let l2 = Math.round(e2 / s), c = Math.round(t / s);
+      for (l2 * s < e2 && ++l2, c * s > t && --c, a = new Array(i = c - l2 + 1); ++o < i; ) a[o] = (l2 + o) * s;
     } else {
-      location = locationFromContext;
+      s = -s;
+      let l2 = Math.round(e2 * s), c = Math.round(t * s);
+      for (l2 / s < e2 && ++l2, c / s > t && --c, a = new Array(i = c - l2 + 1); ++o < i; ) a[o] = (l2 + o) / s;
     }
-    let pathname = location.pathname || "/";
-    let remainingPathname = pathname;
-    if (parentPathnameBase !== "/") {
-      let parentSegments = parentPathnameBase.replace(/^\//, "").split("/");
-      let segments = pathname.replace(/^\//, "").split("/");
-      remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
-    }
-    let matches = dataRouterOpts && dataRouterOpts.state.matches.length ? (
-      // If we're in a data router, use the matches we've already identified but ensure
-      // we have the latest route instances from the manifest in case elements have changed
-      dataRouterOpts.state.matches.map(
-        (m) => Object.assign(m, {
-          route: dataRouterOpts.manifest[m.route.id] || m.route
-        })
-      )
-    ) : matchRoutes(routes, { pathname: remainingPathname });
-    if (ENABLE_DEV_WARNINGS) {
-      warning(
-        parentRoute || matches != null,
-        `No routes matched location "${location.pathname}${location.search}${location.hash}" `
-      );
-      warning(
-        matches == null || matches[matches.length - 1].route.element !== void 0 || matches[matches.length - 1].route.Component !== void 0 || matches[matches.length - 1].route.lazy !== void 0,
-        `Matched leaf route at location "${location.pathname}${location.search}${location.hash}" does not have an element or Component. This means it will render an <Outlet /> with a null value by default resulting in an "empty" page.`
-      );
-    }
-    let renderedMatches = _renderMatches(
-      matches && matches.map(
-        (match) => Object.assign({}, match, {
-          params: Object.assign({}, parentParams, match.params),
-          pathname: joinPaths([
-            parentPathnameBase,
-            // Re-encode pathnames that were decoded inside matchRoutes.
-            // Pre-encode `%`, `?` and `#` ahead of `encodeLocation` because it uses
-            // `new URL()` internally and we need to prevent it from treating
-            // them as separators
-            navigator2.encodeLocation ? navigator2.encodeLocation(
-              match.pathname.replace(/%/g, "%25").replace(/\?/g, "%3F").replace(/#/g, "%23")
-            ).pathname : match.pathname
-          ]),
-          pathnameBase: match.pathnameBase === "/" ? parentPathnameBase : joinPaths([
-            parentPathnameBase,
-            // Re-encode pathnames that were decoded inside matchRoutes
-            // Pre-encode `%`, `?` and `#` ahead of `encodeLocation` because it uses
-            // `new URL()` internally and we need to prevent it from treating
-            // them as separators
-            navigator2.encodeLocation ? navigator2.encodeLocation(
-              match.pathnameBase.replace(/%/g, "%25").replace(/\?/g, "%3F").replace(/#/g, "%23")
-            ).pathname : match.pathnameBase
-          ])
-        })
-      ),
-      parentMatches,
-      dataRouterOpts
-    );
-    if (locationArg && renderedMatches) {
-      return /* @__PURE__ */ React2.createElement(
-        LocationContext.Provider,
-        {
-          value: {
-            location: {
-              pathname: "/",
-              search: "",
-              hash: "",
-              state: null,
-              key: "default",
-              mask: void 0,
-              ...location
-            },
-            navigationType: "POP"
-            /* Pop */
-          }
-        },
-        renderedMatches
-      );
-    }
-    return renderedMatches;
+    return r && a.reverse(), a;
   }
-  function DefaultErrorComponent() {
-    let error = useRouteError();
-    let message = isRouteErrorResponse(error) ? `${error.status} ${error.statusText}` : error instanceof Error ? error.message : JSON.stringify(error);
-    let stack = error instanceof Error ? error.stack : null;
-    let lightgrey = "rgba(200,200,200, 0.5)";
-    let preStyles = { padding: "0.5rem", backgroundColor: lightgrey };
-    let codeStyles = { padding: "2px 4px", backgroundColor: lightgrey };
-    let devInfo = null;
-    if (ENABLE_DEV_WARNINGS) {
-      console.error(
-        "Error handled by React Router default ErrorBoundary:",
-        error
-      );
-      devInfo = /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement("p", null, "\u{1F4BF} Hey developer \u{1F44B}"), /* @__PURE__ */ React2.createElement("p", null, "You can provide a way better UX than this when your app throws errors by providing your own ", /* @__PURE__ */ React2.createElement("code", { style: codeStyles }, "ErrorBoundary"), " or", " ", /* @__PURE__ */ React2.createElement("code", { style: codeStyles }, "errorElement"), " prop on your route."));
-    }
-    return /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement("h2", null, "Unexpected Application Error!"), /* @__PURE__ */ React2.createElement("h3", { style: { fontStyle: "italic" } }, message), stack ? /* @__PURE__ */ React2.createElement("pre", { style: preStyles }, stack) : null, devInfo);
+  function Ln(e2, t, n) {
+    var r = (t - e2) / Math.max(0, n), o = Math.floor(Math.log(r) / Math.LN10), i = r / Math.pow(10, o);
+    return o >= 0 ? (i >= br ? 10 : i >= yr ? 5 : i >= xr ? 2 : 1) * Math.pow(10, o) : -Math.pow(10, -o) / (i >= br ? 10 : i >= yr ? 5 : i >= xr ? 2 : 1);
   }
-  var defaultErrorElement = /* @__PURE__ */ React2.createElement(DefaultErrorComponent, null);
-  var RenderErrorBoundary = class extends React2.Component {
-    constructor(props) {
-      super(props);
-      this.state = {
-        location: props.location,
-        revalidation: props.revalidation,
-        error: props.error
-      };
-    }
-    static getDerivedStateFromError(error) {
-      return { error };
-    }
-    static getDerivedStateFromProps(props, state) {
-      if (state.location !== props.location || state.revalidation !== "idle" && props.revalidation === "idle") {
-        return {
-          error: props.error,
-          location: props.location,
-          revalidation: props.revalidation
-        };
-      }
-      return {
-        error: props.error !== void 0 ? props.error : state.error,
-        location: state.location,
-        revalidation: props.revalidation || state.revalidation
-      };
-    }
-    componentDidCatch(error, errorInfo) {
-      if (this.props.onError) {
-        this.props.onError(error, errorInfo);
-      } else {
-        console.error(
-          "React Router caught the following error during render",
-          error
-        );
-      }
-    }
-    render() {
-      let error = this.state.error;
-      if (this.context && typeof error === "object" && error && "digest" in error && typeof error.digest === "string") {
-        const decoded = decodeRouteErrorResponseDigest(error.digest);
-        if (decoded) error = decoded;
-      }
-      let result = error !== void 0 ? /* @__PURE__ */ React2.createElement(RouteContext.Provider, { value: this.props.routeContext }, /* @__PURE__ */ React2.createElement(
-        RouteErrorContext.Provider,
-        {
-          value: error,
-          children: this.props.component
-        }
-      )) : this.props.children;
-      if (this.context) {
-        return /* @__PURE__ */ React2.createElement(RSCErrorHandler, { error }, result);
-      }
-      return result;
-    }
-  };
-  RenderErrorBoundary.contextType = RSCRouterContext;
-  var errorRedirectHandledMap = /* @__PURE__ */ new WeakMap();
-  function RSCErrorHandler({
-    children,
-    error
-  }) {
-    let { basename, navigator: navigator2 } = React2.useContext(NavigationContext);
-    if (typeof error === "object" && error && "digest" in error && typeof error.digest === "string") {
-      let redirect2 = decodeRedirectErrorDigest(error.digest);
-      if (redirect2) {
-        let existingRedirect = errorRedirectHandledMap.get(error);
-        if (existingRedirect) throw existingRedirect;
-        let parsed = parseToInfo(redirect2.location, basename);
-        let target = parsed.absoluteURL || parsed.to;
-        validateNavigationTarget(
-          redirect2.location,
-          target,
-          getNavigatorCurrentUrl(navigator2),
-          "allow-explicit"
-        );
-        if (hasInvalidProtocol(target)) {
-          throw new Error("Invalid redirect location");
-        }
-        if (isBrowser && !errorRedirectHandledMap.get(error)) {
-          if (parsed.isExternal || redirect2.reloadDocument) {
-            window.location.href = target;
-          } else {
-            const redirectPromise = Promise.resolve().then(
-              () => window.__reactRouterDataRouter.navigate(parsed.to, {
-                replace: redirect2.replace
-              })
-            );
-            errorRedirectHandledMap.set(error, redirectPromise);
-            throw redirectPromise;
-          }
-        }
-        return /* @__PURE__ */ React2.createElement("meta", { httpEquiv: "refresh", content: `0;url=${target}` });
-      }
-    }
-    return children;
+  function wr(e2, t, n) {
+    var r = Math.abs(t - e2) / Math.max(0, n), o = Math.pow(10, Math.floor(Math.log(r) / Math.LN10)), i = r / o;
+    return i >= br ? o *= 10 : i >= yr ? o *= 5 : i >= xr && (o *= 2), t < e2 ? -o : o;
   }
-  function RenderedRoute({ routeContext, match, children }) {
-    let dataRouterContext = React2.useContext(DataRouterContext);
-    if (dataRouterContext && dataRouterContext.static && dataRouterContext.staticContext && (match.route.errorElement || match.route.ErrorBoundary)) {
-      dataRouterContext.staticContext._deepestRenderedBoundaryId = match.route.id;
-    }
-    return /* @__PURE__ */ React2.createElement(RouteContext.Provider, { value: routeContext }, children);
+  function Mn(e2, t, n) {
+    e2 = +e2, t = +t, n = (o = arguments.length) < 2 ? (t = e2, e2 = 0, 1) : o < 3 ? 1 : +n;
+    for (var r = -1, o = Math.max(0, Math.ceil((t - e2) / n)) | 0, i = new Array(o); ++r < o; ) i[r] = e2 + r * n;
+    return i;
   }
-  function _renderMatches(matches, parentMatches = [], dataRouterOpts) {
-    let dataRouterState = dataRouterOpts?.state;
-    if (matches == null) {
-      if (!dataRouterState) {
-        return null;
-      }
-      if (dataRouterState.errors) {
-        matches = dataRouterState.matches;
-      } else if (parentMatches.length === 0 && !dataRouterState.initialized && dataRouterState.matches.length > 0) {
-        matches = dataRouterState.matches;
-      } else {
-        return null;
-      }
+  function at2(e2, t) {
+    switch (arguments.length) {
+      case 0:
+        break;
+      case 1:
+        this.range(e2);
+        break;
+      default:
+        this.range(t).domain(e2);
+        break;
     }
-    let renderedMatches = matches;
-    let errors = dataRouterState?.errors;
-    if (errors != null) {
-      let errorIndex = renderedMatches.findIndex(
-        (m) => m.route.id && errors?.[m.route.id] !== void 0
-      );
-      invariant(
-        errorIndex >= 0,
-        `Could not find a matching route for errors on route IDs: ${Object.keys(
-          errors
-        ).join(",")}`
-      );
-      renderedMatches = renderedMatches.slice(
-        0,
-        Math.min(renderedMatches.length, errorIndex + 1)
-      );
-    }
-    let renderFallback = false;
-    let fallbackIndex = -1;
-    if (dataRouterOpts && dataRouterState) {
-      renderFallback = dataRouterState.renderFallback;
-      for (let i = 0; i < renderedMatches.length; i++) {
-        let match = renderedMatches[i];
-        if (match.route.HydrateFallback || match.route.hydrateFallbackElement) {
-          fallbackIndex = i;
-        }
-        if (match.route.id) {
-          let { loaderData, errors: errors2 } = dataRouterState;
-          let needsToRunLoader = match.route.loader && !loaderData.hasOwnProperty(match.route.id) && (!errors2 || errors2[match.route.id] === void 0);
-          if (match.route.lazy || needsToRunLoader) {
-            if (dataRouterOpts.isStatic) {
-              renderFallback = true;
-            }
-            if (fallbackIndex >= 0) {
-              renderedMatches = renderedMatches.slice(0, fallbackIndex + 1);
-            } else {
-              renderedMatches = [renderedMatches[0]];
-            }
-            break;
-          }
-        }
+    return this;
+  }
+  var Ei = /* @__PURE__ */ Symbol("implicit");
+  function Sn() {
+    var e2 = new it2(), t = [], n = [], r = Ei;
+    function o(i) {
+      let a = e2.get(i);
+      if (a === void 0) {
+        if (r !== Ei) return r;
+        e2.set(i, a = t.push(i) - 1);
       }
+      return n[a % n.length];
     }
-    let onErrorHandler = dataRouterOpts?.onError;
-    let onError = dataRouterState && onErrorHandler ? (error, errorInfo) => {
-      onErrorHandler(error, {
-        location: dataRouterState.location,
-        params: dataRouterState.matches?.[0]?.params ?? {},
-        pattern: getRoutePattern(dataRouterState.matches),
-        errorInfo
+    return o.domain = function(i) {
+      if (!arguments.length) return t.slice();
+      t = [], e2 = new it2();
+      for (let a of i) e2.has(a) || e2.set(a, t.push(a) - 1);
+      return o;
+    }, o.range = function(i) {
+      return arguments.length ? (n = Array.from(i), o) : n.slice();
+    }, o.unknown = function(i) {
+      return arguments.length ? (r = i, o) : r;
+    }, o.copy = function() {
+      return Sn(t, n).unknown(r);
+    }, at2.apply(o, arguments), o;
+  }
+  function Ht() {
+    var e2 = Sn().unknown(void 0), t = e2.domain, n = e2.range, r = 0, o = 1, i, a, s = false, l2 = 0, c = 0, u = 0.5;
+    delete e2.unknown;
+    function d() {
+      var p = t().length, f2 = o < r, g = f2 ? o : r, b = f2 ? r : o;
+      i = (b - g) / Math.max(1, p - l2 + c * 2), s && (i = Math.floor(i)), g += (b - g - i * (p - l2)) * u, a = i * (1 - l2), s && (g = Math.round(g), a = Math.round(a));
+      var m = Mn(p).map(function(v) {
+        return g + i * v;
       });
-    } : void 0;
-    return renderedMatches.reduceRight(
-      (outlet, match, index) => {
-        let error;
-        let shouldRenderHydrateFallback = false;
-        let errorElement = null;
-        let hydrateFallbackElement = null;
-        if (dataRouterState) {
-          error = errors && match.route.id ? errors[match.route.id] : void 0;
-          errorElement = match.route.errorElement || defaultErrorElement;
-          if (renderFallback) {
-            if (fallbackIndex < 0 && index === 0) {
-              warningOnce(
-                "route-fallback",
-                false,
-                "No `HydrateFallback` element provided to render during initial hydration"
-              );
-              shouldRenderHydrateFallback = true;
-              hydrateFallbackElement = null;
-            } else if (fallbackIndex === index) {
-              shouldRenderHydrateFallback = true;
-              hydrateFallbackElement = match.route.hydrateFallbackElement || null;
-            }
-          }
-        }
-        let matches2 = parentMatches.concat(renderedMatches.slice(0, index + 1));
-        let getChildren = () => {
-          let children;
-          if (error) {
-            children = errorElement;
-          } else if (shouldRenderHydrateFallback) {
-            children = hydrateFallbackElement;
-          } else if (match.route.Component) {
-            children = /* @__PURE__ */ React2.createElement(match.route.Component, null);
-          } else if (match.route.element) {
-            children = match.route.element;
-          } else {
-            children = outlet;
-          }
-          return /* @__PURE__ */ React2.createElement(
-            RenderedRoute,
-            {
-              match,
-              routeContext: {
-                outlet,
-                matches: matches2,
-                isDataRoute: dataRouterState != null
-              },
-              children
-            }
-          );
-        };
-        return dataRouterState && (match.route.ErrorBoundary || match.route.errorElement || index === 0) ? /* @__PURE__ */ React2.createElement(
-          RenderErrorBoundary,
-          {
-            location: dataRouterState.location,
-            revalidation: dataRouterState.revalidation,
-            component: errorElement,
-            error,
-            children: getChildren(),
-            routeContext: { outlet: null, matches: matches2, isDataRoute: true },
-            onError
-          }
-        ) : getChildren();
-      },
-      null
-    );
-  }
-  function getDataRouterConsoleError(hookName) {
-    return `${hookName} must be used within a data router.  See https://reactrouter.com/en/main/routers/picking-a-router.`;
-  }
-  function useDataRouterContext(hookName) {
-    let ctx = React2.useContext(DataRouterContext);
-    invariant(ctx, getDataRouterConsoleError(hookName));
-    return ctx;
-  }
-  function useDataRouterState(hookName) {
-    let state = React2.useContext(DataRouterStateContext);
-    invariant(state, getDataRouterConsoleError(hookName));
-    return state;
-  }
-  function useRouteContext(hookName) {
-    let route = React2.useContext(RouteContext);
-    invariant(route, getDataRouterConsoleError(hookName));
-    return route;
-  }
-  function useCurrentRouteId(hookName) {
-    let route = useRouteContext(hookName);
-    let thisRoute = route.matches[route.matches.length - 1];
-    invariant(
-      thisRoute.route.id,
-      `${hookName} can only be used on routes that contain a unique "id"`
-    );
-    return thisRoute.route.id;
-  }
-  function useRouteId() {
-    return useCurrentRouteId(
-      "useRouteId"
-      /* UseRouteId */
-    );
-  }
-  function useNavigation() {
-    let state = useDataRouterState(
-      "useNavigation"
-      /* UseNavigation */
-    );
-    return React2.useMemo(() => {
-      let { matches, historyAction, ...rest } = state.navigation;
-      return rest;
-    }, [state.navigation]);
-  }
-  function useMatches() {
-    let { matches, loaderData } = useDataRouterState(
-      "useMatches"
-      /* UseMatches */
-    );
-    return React2.useMemo(
-      () => matches.map((m) => convertRouteMatchToUiMatch(m, loaderData)),
-      [matches, loaderData]
-    );
-  }
-  function useRouteError() {
-    let error = React2.useContext(RouteErrorContext);
-    let state = useDataRouterState(
-      "useRouteError"
-      /* UseRouteError */
-    );
-    let routeId = useCurrentRouteId(
-      "useRouteError"
-      /* UseRouteError */
-    );
-    if (error !== void 0) {
-      return error;
+      return n(f2 ? m.reverse() : m);
     }
-    return state.errors?.[routeId];
+    return e2.domain = function(p) {
+      return arguments.length ? (t(p), d()) : t();
+    }, e2.range = function(p) {
+      return arguments.length ? ([r, o] = p, r = +r, o = +o, d()) : [r, o];
+    }, e2.rangeRound = function(p) {
+      return [r, o] = p, r = +r, o = +o, s = true, d();
+    }, e2.bandwidth = function() {
+      return a;
+    }, e2.step = function() {
+      return i;
+    }, e2.round = function(p) {
+      return arguments.length ? (s = !!p, d()) : s;
+    }, e2.padding = function(p) {
+      return arguments.length ? (l2 = Math.min(1, c = +p), d()) : l2;
+    }, e2.paddingInner = function(p) {
+      return arguments.length ? (l2 = Math.min(1, p), d()) : l2;
+    }, e2.paddingOuter = function(p) {
+      return arguments.length ? (c = +p, d()) : c;
+    }, e2.align = function(p) {
+      return arguments.length ? (u = Math.max(0, Math.min(1, p)), d()) : u;
+    }, e2.copy = function() {
+      return Ht(t(), [r, o]).round(s).paddingInner(l2).paddingOuter(c).align(u);
+    }, at2.apply(d(), arguments);
   }
-  function useNavigateStable() {
-    let { router } = useDataRouterContext(
-      "useNavigate"
-      /* UseNavigateStable */
-    );
-    let id2 = useCurrentRouteId(
-      "useNavigate"
-      /* UseNavigateStable */
-    );
-    let activeRef = React2.useRef(false);
-    useIsomorphicLayoutEffect(() => {
-      activeRef.current = true;
-    });
-    let navigate = React2.useCallback(
-      async (to, options = {}) => {
-        warning(activeRef.current, navigateEffectWarning);
-        if (!activeRef.current) return;
-        if (typeof to === "number") {
-          await router.navigate(to);
-        } else {
-          await router.navigate(to, { fromRouteId: id2, ...options });
-        }
-      },
-      [router, id2]
-    );
-    return navigate;
+  function ve2(e2, t, n) {
+    e2.prototype = t.prototype = n, n.constructor = e2;
   }
-  var alreadyWarned = {};
-  function warningOnce(key, cond, message) {
-    if (!cond && !alreadyWarned[key]) {
-      alreadyWarned[key] = true;
-      warning(false, message);
+  function Me2(e2, t) {
+    var n = Object.create(e2.prototype);
+    for (var r in t) n[r] = t[r];
+    return n;
+  }
+  function de2() {
+  }
+  var Se2 = 0.7;
+  var ze2 = 1 / Se2;
+  var st2 = "\\s*([+-]?\\d+)\\s*";
+  var Bt = "\\s*([+-]?(?:\\d*\\.)?\\d+(?:[eE][+-]?\\d+)?)\\s*";
+  var ue2 = "\\s*([+-]?(?:\\d*\\.)?\\d+(?:[eE][+-]?\\d+)?)%\\s*";
+  var Rl = /^#([0-9a-f]{3,8})$/;
+  var Tl = new RegExp(`^rgb\\(${st2},${st2},${st2}\\)$`);
+  var $l = new RegExp(`^rgb\\(${ue2},${ue2},${ue2}\\)$`);
+  var Ol = new RegExp(`^rgba\\(${st2},${st2},${st2},${Bt}\\)$`);
+  var El = new RegExp(`^rgba\\(${ue2},${ue2},${ue2},${Bt}\\)$`);
+  var Al = new RegExp(`^hsl\\(${Bt},${ue2},${ue2}\\)$`);
+  var Dl = new RegExp(`^hsla\\(${Bt},${ue2},${ue2},${Bt}\\)$`);
+  var Ai = { aliceblue: 15792383, antiquewhite: 16444375, aqua: 65535, aquamarine: 8388564, azure: 15794175, beige: 16119260, bisque: 16770244, black: 0, blanchedalmond: 16772045, blue: 255, blueviolet: 9055202, brown: 10824234, burlywood: 14596231, cadetblue: 6266528, chartreuse: 8388352, chocolate: 13789470, coral: 16744272, cornflowerblue: 6591981, cornsilk: 16775388, crimson: 14423100, cyan: 65535, darkblue: 139, darkcyan: 35723, darkgoldenrod: 12092939, darkgray: 11119017, darkgreen: 25600, darkgrey: 11119017, darkkhaki: 12433259, darkmagenta: 9109643, darkolivegreen: 5597999, darkorange: 16747520, darkorchid: 10040012, darkred: 9109504, darksalmon: 15308410, darkseagreen: 9419919, darkslateblue: 4734347, darkslategray: 3100495, darkslategrey: 3100495, darkturquoise: 52945, darkviolet: 9699539, deeppink: 16716947, deepskyblue: 49151, dimgray: 6908265, dimgrey: 6908265, dodgerblue: 2003199, firebrick: 11674146, floralwhite: 16775920, forestgreen: 2263842, fuchsia: 16711935, gainsboro: 14474460, ghostwhite: 16316671, gold: 16766720, goldenrod: 14329120, gray: 8421504, green: 32768, greenyellow: 11403055, grey: 8421504, honeydew: 15794160, hotpink: 16738740, indianred: 13458524, indigo: 4915330, ivory: 16777200, khaki: 15787660, lavender: 15132410, lavenderblush: 16773365, lawngreen: 8190976, lemonchiffon: 16775885, lightblue: 11393254, lightcoral: 15761536, lightcyan: 14745599, lightgoldenrodyellow: 16448210, lightgray: 13882323, lightgreen: 9498256, lightgrey: 13882323, lightpink: 16758465, lightsalmon: 16752762, lightseagreen: 2142890, lightskyblue: 8900346, lightslategray: 7833753, lightslategrey: 7833753, lightsteelblue: 11584734, lightyellow: 16777184, lime: 65280, limegreen: 3329330, linen: 16445670, magenta: 16711935, maroon: 8388608, mediumaquamarine: 6737322, mediumblue: 205, mediumorchid: 12211667, mediumpurple: 9662683, mediumseagreen: 3978097, mediumslateblue: 8087790, mediumspringgreen: 64154, mediumturquoise: 4772300, mediumvioletred: 13047173, midnightblue: 1644912, mintcream: 16121850, mistyrose: 16770273, moccasin: 16770229, navajowhite: 16768685, navy: 128, oldlace: 16643558, olive: 8421376, olivedrab: 7048739, orange: 16753920, orangered: 16729344, orchid: 14315734, palegoldenrod: 15657130, palegreen: 10025880, paleturquoise: 11529966, palevioletred: 14381203, papayawhip: 16773077, peachpuff: 16767673, peru: 13468991, pink: 16761035, plum: 14524637, powderblue: 11591910, purple: 8388736, rebeccapurple: 6697881, red: 16711680, rosybrown: 12357519, royalblue: 4286945, saddlebrown: 9127187, salmon: 16416882, sandybrown: 16032864, seagreen: 3050327, seashell: 16774638, sienna: 10506797, silver: 12632256, skyblue: 8900331, slateblue: 6970061, slategray: 7372944, slategrey: 7372944, snow: 16775930, springgreen: 65407, steelblue: 4620980, tan: 13808780, teal: 32896, thistle: 14204888, tomato: 16737095, turquoise: 4251856, violet: 15631086, wheat: 16113331, white: 16777215, whitesmoke: 16119285, yellow: 16776960, yellowgreen: 10145074 };
+  ve2(de2, Ce2, { copy(e2) {
+    return Object.assign(new this.constructor(), this, e2);
+  }, displayable() {
+    return this.rgb().displayable();
+  }, hex: Di, formatHex: Di, formatHex8: Il, formatHsl: Fl, formatRgb: Ii, toString: Ii });
+  function Di() {
+    return this.rgb().formatHex();
+  }
+  function Il() {
+    return this.rgb().formatHex8();
+  }
+  function Fl() {
+    return zi(this).formatHsl();
+  }
+  function Ii() {
+    return this.rgb().formatRgb();
+  }
+  function Ce2(e2) {
+    var t, n;
+    return e2 = (e2 + "").trim().toLowerCase(), (t = Rl.exec(e2)) ? (n = t[1].length, t = parseInt(t[1], 16), n === 6 ? Fi(t) : n === 3 ? new Z(t >> 8 & 15 | t >> 4 & 240, t >> 4 & 15 | t & 240, (t & 15) << 4 | t & 15, 1) : n === 8 ? Cn(t >> 24 & 255, t >> 16 & 255, t >> 8 & 255, (t & 255) / 255) : n === 4 ? Cn(t >> 12 & 15 | t >> 8 & 240, t >> 8 & 15 | t >> 4 & 240, t >> 4 & 15 | t & 240, ((t & 15) << 4 | t & 15) / 255) : null) : (t = Tl.exec(e2)) ? new Z(t[1], t[2], t[3], 1) : (t = $l.exec(e2)) ? new Z(t[1] * 255 / 100, t[2] * 255 / 100, t[3] * 255 / 100, 1) : (t = Ol.exec(e2)) ? Cn(t[1], t[2], t[3], t[4]) : (t = El.exec(e2)) ? Cn(t[1] * 255 / 100, t[2] * 255 / 100, t[3] * 255 / 100, t[4]) : (t = Al.exec(e2)) ? Bi(t[1], t[2] / 100, t[3] / 100, 1) : (t = Dl.exec(e2)) ? Bi(t[1], t[2] / 100, t[3] / 100, t[4]) : Ai.hasOwnProperty(e2) ? Fi(Ai[e2]) : e2 === "transparent" ? new Z(NaN, NaN, NaN, 0) : null;
+  }
+  function Fi(e2) {
+    return new Z(e2 >> 16 & 255, e2 >> 8 & 255, e2 & 255, 1);
+  }
+  function Cn(e2, t, n, r) {
+    return r <= 0 && (e2 = t = n = NaN), new Z(e2, t, n, r);
+  }
+  function _t(e2) {
+    return e2 instanceof de2 || (e2 = Ce2(e2)), e2 ? (e2 = e2.rgb(), new Z(e2.r, e2.g, e2.b, e2.opacity)) : new Z();
+  }
+  function lt2(e2, t, n, r) {
+    return arguments.length === 1 ? _t(e2) : new Z(e2, t, n, r ?? 1);
+  }
+  function Z(e2, t, n, r) {
+    this.r = +e2, this.g = +t, this.b = +n, this.opacity = +r;
+  }
+  ve2(Z, lt2, Me2(de2, { brighter(e2) {
+    return e2 = e2 == null ? ze2 : Math.pow(ze2, e2), new Z(this.r * e2, this.g * e2, this.b * e2, this.opacity);
+  }, darker(e2) {
+    return e2 = e2 == null ? Se2 : Math.pow(Se2, e2), new Z(this.r * e2, this.g * e2, this.b * e2, this.opacity);
+  }, rgb() {
+    return this;
+  }, clamp() {
+    return new Z(_e2(this.r), _e2(this.g), _e2(this.b), Pn(this.opacity));
+  }, displayable() {
+    return -0.5 <= this.r && this.r < 255.5 && -0.5 <= this.g && this.g < 255.5 && -0.5 <= this.b && this.b < 255.5 && 0 <= this.opacity && this.opacity <= 1;
+  }, hex: Vi, formatHex: Vi, formatHex8: Vl, formatRgb: Hi, toString: Hi }));
+  function Vi() {
+    return `#${Be2(this.r)}${Be2(this.g)}${Be2(this.b)}`;
+  }
+  function Vl() {
+    return `#${Be2(this.r)}${Be2(this.g)}${Be2(this.b)}${Be2((isNaN(this.opacity) ? 1 : this.opacity) * 255)}`;
+  }
+  function Hi() {
+    let e2 = Pn(this.opacity);
+    return `${e2 === 1 ? "rgb(" : "rgba("}${_e2(this.r)}, ${_e2(this.g)}, ${_e2(this.b)}${e2 === 1 ? ")" : `, ${e2})`}`;
+  }
+  function Pn(e2) {
+    return isNaN(e2) ? 1 : Math.max(0, Math.min(1, e2));
+  }
+  function _e2(e2) {
+    return Math.max(0, Math.min(255, Math.round(e2) || 0));
+  }
+  function Be2(e2) {
+    return e2 = _e2(e2), (e2 < 16 ? "0" : "") + e2.toString(16);
+  }
+  function Bi(e2, t, n, r) {
+    return r <= 0 ? e2 = t = n = NaN : n <= 0 || n >= 1 ? e2 = t = NaN : t <= 0 && (e2 = NaN), new se2(e2, t, n, r);
+  }
+  function zi(e2) {
+    if (e2 instanceof se2) return new se2(e2.h, e2.s, e2.l, e2.opacity);
+    if (e2 instanceof de2 || (e2 = Ce2(e2)), !e2) return new se2();
+    if (e2 instanceof se2) return e2;
+    e2 = e2.rgb();
+    var t = e2.r / 255, n = e2.g / 255, r = e2.b / 255, o = Math.min(t, n, r), i = Math.max(t, n, r), a = NaN, s = i - o, l2 = (i + o) / 2;
+    return s ? (t === i ? a = (n - r) / s + (n < r) * 6 : n === i ? a = (r - t) / s + 2 : a = (t - n) / s + 4, s /= l2 < 0.5 ? i + o : 2 - i - o, a *= 60) : s = l2 > 0 && l2 < 1 ? 0 : a, new se2(a, s, l2, e2.opacity);
+  }
+  function zt(e2, t, n, r) {
+    return arguments.length === 1 ? zi(e2) : new se2(e2, t, n, r ?? 1);
+  }
+  function se2(e2, t, n, r) {
+    this.h = +e2, this.s = +t, this.l = +n, this.opacity = +r;
+  }
+  ve2(se2, zt, Me2(de2, { brighter(e2) {
+    return e2 = e2 == null ? ze2 : Math.pow(ze2, e2), new se2(this.h, this.s, this.l * e2, this.opacity);
+  }, darker(e2) {
+    return e2 = e2 == null ? Se2 : Math.pow(Se2, e2), new se2(this.h, this.s, this.l * e2, this.opacity);
+  }, rgb() {
+    var e2 = this.h % 360 + (this.h < 0) * 360, t = isNaN(e2) || isNaN(this.s) ? 0 : this.s, n = this.l, r = n + (n < 0.5 ? n : 1 - n) * t, o = 2 * n - r;
+    return new Z(kr(e2 >= 240 ? e2 - 240 : e2 + 120, o, r), kr(e2, o, r), kr(e2 < 120 ? e2 + 240 : e2 - 120, o, r), this.opacity);
+  }, clamp() {
+    return new se2(_i(this.h), Nn(this.s), Nn(this.l), Pn(this.opacity));
+  }, displayable() {
+    return (0 <= this.s && this.s <= 1 || isNaN(this.s)) && 0 <= this.l && this.l <= 1 && 0 <= this.opacity && this.opacity <= 1;
+  }, formatHsl() {
+    let e2 = Pn(this.opacity);
+    return `${e2 === 1 ? "hsl(" : "hsla("}${_i(this.h)}, ${Nn(this.s) * 100}%, ${Nn(this.l) * 100}%${e2 === 1 ? ")" : `, ${e2})`}`;
+  } }));
+  function _i(e2) {
+    return e2 = (e2 || 0) % 360, e2 < 0 ? e2 + 360 : e2;
+  }
+  function Nn(e2) {
+    return Math.max(0, Math.min(1, e2 || 0));
+  }
+  function kr(e2, t, n) {
+    return (e2 < 60 ? t + (n - t) * e2 / 60 : e2 < 180 ? n : e2 < 240 ? t + (n - t) * (240 - e2) / 60 : t) * 255;
+  }
+  var Rn = Math.PI / 180;
+  var Tn = 180 / Math.PI;
+  var $n = 18;
+  var qi = 0.96422;
+  var Wi = 1;
+  var Ui = 0.82521;
+  var ji = 4 / 29;
+  var ct2 = 6 / 29;
+  var Zi = 3 * ct2 * ct2;
+  var Hl = ct2 * ct2 * ct2;
+  function Ki(e2) {
+    if (e2 instanceof pe2) return new pe2(e2.l, e2.a, e2.b, e2.opacity);
+    if (e2 instanceof be2) return Gi(e2);
+    e2 instanceof Z || (e2 = _t(e2));
+    var t = Cr(e2.r), n = Cr(e2.g), r = Cr(e2.b), o = Lr((0.2225045 * t + 0.7168786 * n + 0.0606169 * r) / Wi), i, a;
+    return t === n && n === r ? i = a = o : (i = Lr((0.4360747 * t + 0.3850649 * n + 0.1430804 * r) / qi), a = Lr((0.0139322 * t + 0.0971045 * n + 0.7141733 * r) / Ui)), new pe2(116 * o - 16, 500 * (i - o), 200 * (o - a), e2.opacity);
+  }
+  function ut2(e2, t, n, r) {
+    return arguments.length === 1 ? Ki(e2) : new pe2(e2, t, n, r ?? 1);
+  }
+  function pe2(e2, t, n, r) {
+    this.l = +e2, this.a = +t, this.b = +n, this.opacity = +r;
+  }
+  ve2(pe2, ut2, Me2(de2, { brighter(e2) {
+    return new pe2(this.l + $n * (e2 ?? 1), this.a, this.b, this.opacity);
+  }, darker(e2) {
+    return new pe2(this.l - $n * (e2 ?? 1), this.a, this.b, this.opacity);
+  }, rgb() {
+    var e2 = (this.l + 16) / 116, t = isNaN(this.a) ? e2 : e2 + this.a / 500, n = isNaN(this.b) ? e2 : e2 - this.b / 200;
+    return t = qi * Mr(t), e2 = Wi * Mr(e2), n = Ui * Mr(n), new Z(Sr(3.1338561 * t - 1.6168667 * e2 - 0.4906146 * n), Sr(-0.9787684 * t + 1.9161415 * e2 + 0.033454 * n), Sr(0.0719453 * t - 0.2289914 * e2 + 1.4052427 * n), this.opacity);
+  } }));
+  function Lr(e2) {
+    return e2 > Hl ? Math.pow(e2, 1 / 3) : e2 / Zi + ji;
+  }
+  function Mr(e2) {
+    return e2 > ct2 ? e2 * e2 * e2 : Zi * (e2 - ji);
+  }
+  function Sr(e2) {
+    return 255 * (e2 <= 31308e-7 ? 12.92 * e2 : 1.055 * Math.pow(e2, 1 / 2.4) - 0.055);
+  }
+  function Cr(e2) {
+    return (e2 /= 255) <= 0.04045 ? e2 / 12.92 : Math.pow((e2 + 0.055) / 1.055, 2.4);
+  }
+  function Bl(e2) {
+    if (e2 instanceof be2) return new be2(e2.h, e2.c, e2.l, e2.opacity);
+    if (e2 instanceof pe2 || (e2 = Ki(e2)), e2.a === 0 && e2.b === 0) return new be2(NaN, 0 < e2.l && e2.l < 100 ? 0 : NaN, e2.l, e2.opacity);
+    var t = Math.atan2(e2.b, e2.a) * Tn;
+    return new be2(t < 0 ? t + 360 : t, Math.sqrt(e2.a * e2.a + e2.b * e2.b), e2.l, e2.opacity);
+  }
+  function qt(e2, t, n, r) {
+    return arguments.length === 1 ? Bl(e2) : new be2(e2, t, n, r ?? 1);
+  }
+  function be2(e2, t, n, r) {
+    this.h = +e2, this.c = +t, this.l = +n, this.opacity = +r;
+  }
+  function Gi(e2) {
+    if (isNaN(e2.h)) return new pe2(e2.l, 0, 0, e2.opacity);
+    var t = e2.h * Rn;
+    return new pe2(e2.l, Math.cos(t) * e2.c, Math.sin(t) * e2.c, e2.opacity);
+  }
+  ve2(be2, qt, Me2(de2, { brighter(e2) {
+    return new be2(this.h, this.c, this.l + $n * (e2 ?? 1), this.opacity);
+  }, darker(e2) {
+    return new be2(this.h, this.c, this.l - $n * (e2 ?? 1), this.opacity);
+  }, rgb() {
+    return Gi(this).rgb();
+  } }));
+  var Qi = -0.14861;
+  var Nr = 1.78277;
+  var Pr = -0.29227;
+  var On = -0.90649;
+  var Wt = 1.97294;
+  var Yi = Wt * On;
+  var Xi = Wt * Nr;
+  var Ji = Nr * Pr - On * Qi;
+  function _l(e2) {
+    if (e2 instanceof qe2) return new qe2(e2.h, e2.s, e2.l, e2.opacity);
+    e2 instanceof Z || (e2 = _t(e2));
+    var t = e2.r / 255, n = e2.g / 255, r = e2.b / 255, o = (Ji * r + Yi * t - Xi * n) / (Ji + Yi - Xi), i = r - o, a = (Wt * (n - o) - Pr * i) / On, s = Math.sqrt(a * a + i * i) / (Wt * o * (1 - o)), l2 = s ? Math.atan2(a, i) * Tn - 120 : NaN;
+    return new qe2(l2 < 0 ? l2 + 360 : l2, s, o, e2.opacity);
+  }
+  function dt2(e2, t, n, r) {
+    return arguments.length === 1 ? _l(e2) : new qe2(e2, t, n, r ?? 1);
+  }
+  function qe2(e2, t, n, r) {
+    this.h = +e2, this.s = +t, this.l = +n, this.opacity = +r;
+  }
+  ve2(qe2, dt2, Me2(de2, { brighter(e2) {
+    return e2 = e2 == null ? ze2 : Math.pow(ze2, e2), new qe2(this.h, this.s, this.l * e2, this.opacity);
+  }, darker(e2) {
+    return e2 = e2 == null ? Se2 : Math.pow(Se2, e2), new qe2(this.h, this.s, this.l * e2, this.opacity);
+  }, rgb() {
+    var e2 = isNaN(this.h) ? 0 : (this.h + 120) * Rn, t = +this.l, n = isNaN(this.s) ? 0 : this.s * t * (1 - t), r = Math.cos(e2), o = Math.sin(e2);
+    return new Z(255 * (t + n * (Qi * r + Nr * o)), 255 * (t + n * (Pr * r + On * o)), 255 * (t + n * (Wt * r)), this.opacity);
+  } }));
+  function Rr(e2, t, n, r, o) {
+    var i = e2 * e2, a = i * e2;
+    return ((1 - 3 * e2 + 3 * i - a) * t + (4 - 6 * i + 3 * a) * n + (1 + 3 * e2 + 3 * i - 3 * a) * r + a * o) / 6;
+  }
+  function ea(e2) {
+    var t = e2.length - 1;
+    return function(n) {
+      var r = n <= 0 ? n = 0 : n >= 1 ? (n = 1, t - 1) : Math.floor(n * t), o = e2[r], i = e2[r + 1], a = r > 0 ? e2[r - 1] : 2 * o - i, s = r < t - 1 ? e2[r + 2] : 2 * i - o;
+      return Rr((n - r / t) * t, a, o, i, s);
+    };
+  }
+  function ta(e2) {
+    var t = e2.length;
+    return function(n) {
+      var r = Math.floor(((n %= 1) < 0 ? ++n : n) * t), o = e2[(r + t - 1) % t], i = e2[r % t], a = e2[(r + 1) % t], s = e2[(r + 2) % t];
+      return Rr((n - r / t) * t, o, i, a, s);
+    };
+  }
+  var pt2 = (e2) => () => e2;
+  function na(e2, t) {
+    return function(n) {
+      return e2 + n * t;
+    };
+  }
+  function zl(e2, t, n) {
+    return e2 = Math.pow(e2, n), t = Math.pow(t, n) - e2, n = 1 / n, function(r) {
+      return Math.pow(e2 + r * t, n);
+    };
+  }
+  function ft2(e2, t) {
+    var n = t - e2;
+    return n ? na(e2, n > 180 || n < -180 ? n - 360 * Math.round(n / 360) : n) : pt2(isNaN(e2) ? t : e2);
+  }
+  function ra(e2) {
+    return (e2 = +e2) == 1 ? _ : function(t, n) {
+      return n - t ? zl(t, n, e2) : pt2(isNaN(t) ? n : t);
+    };
+  }
+  function _(e2, t) {
+    var n = t - e2;
+    return n ? na(e2, n) : pt2(isNaN(e2) ? t : e2);
+  }
+  var mt2 = (function e(t) {
+    var n = ra(t);
+    function r(o, i) {
+      var a = n((o = lt2(o)).r, (i = lt2(i)).r), s = n(o.g, i.g), l2 = n(o.b, i.b), c = _(o.opacity, i.opacity);
+      return function(u) {
+        return o.r = a(u), o.g = s(u), o.b = l2(u), o.opacity = c(u), o + "";
+      };
     }
+    return r.gamma = e, r;
+  })(1);
+  function oa(e2) {
+    return function(t) {
+      var n = t.length, r = new Array(n), o = new Array(n), i = new Array(n), a, s;
+      for (a = 0; a < n; ++a) s = lt2(t[a]), r[a] = s.r || 0, o[a] = s.g || 0, i[a] = s.b || 0;
+      return r = e2(r), o = e2(o), i = e2(i), s.opacity = 1, function(l2) {
+        return s.r = r(l2), s.g = o(l2), s.b = i(l2), s + "";
+      };
+    };
   }
-  var USE_OPTIMISTIC = "useOptimistic";
-  var useOptimisticImpl = React3[USE_OPTIMISTIC];
-  var MemoizedDataRoutes = React3.memo(DataRoutes2);
-  function DataRoutes2({
-    routes,
-    manifest,
-    future,
-    state,
-    isStatic,
-    onError
-  }) {
-    return useRoutesImpl(routes, void 0, {
-      manifest,
-      state,
-      isStatic,
-      onError,
-      future
+  var ql = oa(ea);
+  var Wl = oa(ta);
+  function ia(e2, t) {
+    t || (t = []);
+    var n = e2 ? Math.min(t.length, e2.length) : 0, r = t.slice(), o;
+    return function(i) {
+      for (o = 0; o < n; ++o) r[o] = e2[o] * (1 - i) + t[o] * i;
+      return r;
+    };
+  }
+  function aa(e2) {
+    return ArrayBuffer.isView(e2) && !(e2 instanceof DataView);
+  }
+  function sa(e2, t) {
+    var n = t ? t.length : 0, r = e2 ? Math.min(n, e2.length) : 0, o = new Array(r), i = new Array(n), a;
+    for (a = 0; a < r; ++a) o[a] = We2(e2[a], t[a]);
+    for (; a < n; ++a) i[a] = t[a];
+    return function(s) {
+      for (a = 0; a < r; ++a) i[a] = o[a](s);
+      return i;
+    };
+  }
+  function la(e2, t) {
+    var n = /* @__PURE__ */ new Date();
+    return e2 = +e2, t = +t, function(r) {
+      return n.setTime(e2 * (1 - r) + t * r), n;
+    };
+  }
+  function Ne2(e2, t) {
+    return e2 = +e2, t = +t, function(n) {
+      return e2 * (1 - n) + t * n;
+    };
+  }
+  function ca(e2, t) {
+    var n = {}, r = {}, o;
+    (e2 === null || typeof e2 != "object") && (e2 = {}), (t === null || typeof t != "object") && (t = {});
+    for (o in t) o in e2 ? n[o] = We2(e2[o], t[o]) : r[o] = t[o];
+    return function(i) {
+      for (o in n) r[o] = n[o](i);
+      return r;
+    };
+  }
+  var $r = /[-+]?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]?\d+)?/g;
+  var Tr = new RegExp($r.source, "g");
+  function Ul(e2) {
+    return function() {
+      return e2;
+    };
+  }
+  function jl(e2) {
+    return function(t) {
+      return e2(t) + "";
+    };
+  }
+  function ua(e2, t) {
+    var n = $r.lastIndex = Tr.lastIndex = 0, r, o, i, a = -1, s = [], l2 = [];
+    for (e2 = e2 + "", t = t + ""; (r = $r.exec(e2)) && (o = Tr.exec(t)); ) (i = o.index) > n && (i = t.slice(n, i), s[a] ? s[a] += i : s[++a] = i), (r = r[0]) === (o = o[0]) ? s[a] ? s[a] += o : s[++a] = o : (s[++a] = null, l2.push({ i: a, x: Ne2(r, o) })), n = Tr.lastIndex;
+    return n < t.length && (i = t.slice(n), s[a] ? s[a] += i : s[++a] = i), s.length < 2 ? l2[0] ? jl(l2[0].x) : Ul(t) : (t = l2.length, function(c) {
+      for (var u = 0, d; u < t; ++u) s[(d = l2[u]).i] = d.x(c);
+      return s.join("");
     });
   }
-  function MemoryRouter({
-    basename,
-    children,
-    initialEntries,
-    initialIndex,
-    useTransitions
-  }) {
-    let historyRef = React3.useRef();
-    if (historyRef.current == null) {
-      historyRef.current = createMemoryHistory({
-        initialEntries,
-        initialIndex,
-        v5Compat: true
-      });
-    }
-    let history = historyRef.current;
-    let [state, setStateImpl] = React3.useState({
-      action: history.action,
-      location: history.location
-    });
-    let setState = React3.useCallback(
-      (newState) => {
-        if (useTransitions === false) {
-          setStateImpl(newState);
-        } else {
-          React3.startTransition(() => setStateImpl(newState));
-        }
-      },
-      [useTransitions]
-    );
-    React3.useLayoutEffect(() => history.listen(setState), [history, setState]);
-    return /* @__PURE__ */ React3.createElement(
-      Router,
-      {
-        basename,
-        children,
-        location: state.location,
-        navigationType: state.action,
-        navigator: history,
-        useTransitions
-      }
-    );
+  function We2(e2, t) {
+    var n = typeof t, r;
+    return t == null || n === "boolean" ? pt2(t) : (n === "number" ? Ne2 : n === "string" ? (r = Ce2(t)) ? (t = r, mt2) : ua : t instanceof Ce2 ? mt2 : t instanceof Date ? la : aa(t) ? ia : Array.isArray(t) ? sa : typeof t.valueOf != "function" && typeof t.toString != "function" || isNaN(t) ? ca : Ne2)(e2, t);
   }
-  function Router({
-    basename: basenameProp = "/",
-    children = null,
-    location: locationProp,
-    navigationType = "POP",
-    navigator: navigator2,
-    static: staticProp = false,
-    useTransitions
-  }) {
-    invariant(
-      !useInRouterContext(),
-      `You cannot render a <Router> inside another <Router>. You should never have more than one in your app.`
-    );
-    let basename = basenameProp.replace(/^\/*/, "/");
-    let navigationContext = React3.useMemo(
-      () => ({
-        basename,
-        navigator: navigator2,
-        static: staticProp,
-        useTransitions,
-        future: {}
-      }),
-      [basename, navigator2, staticProp, useTransitions]
-    );
-    if (typeof locationProp === "string") {
-      locationProp = parsePath(locationProp);
-    }
-    let {
-      pathname = "/",
-      search = "",
-      hash = "",
-      state = null,
-      key = "default",
-      mask
-    } = locationProp;
-    let locationContext = React3.useMemo(() => {
-      let trailingPathname = stripBasename(pathname, basename);
-      if (trailingPathname == null) {
-        return null;
-      }
-      return {
-        location: {
-          pathname: trailingPathname,
-          search,
-          hash,
-          state,
-          key,
-          mask
-        },
-        navigationType
+  function Ut(e2, t) {
+    return e2 = +e2, t = +t, function(n) {
+      return Math.round(e2 * (1 - n) + t * n);
+    };
+  }
+  function da(e2) {
+    return function(t, n) {
+      var r = e2((t = zt(t)).h, (n = zt(n)).h), o = _(t.s, n.s), i = _(t.l, n.l), a = _(t.opacity, n.opacity);
+      return function(s) {
+        return t.h = r(s), t.s = o(s), t.l = i(s), t.opacity = a(s), t + "";
       };
-    }, [basename, pathname, search, hash, state, key, navigationType, mask]);
-    warning(
-      locationContext != null,
-      `<Router basename="${basename}"> is not able to match the URL "${pathname}${search}${hash}" because it does not start with the basename, so the <Router> won't render anything.`
-    );
-    if (locationContext == null) {
-      return null;
-    }
-    return /* @__PURE__ */ React3.createElement(NavigationContext.Provider, { value: navigationContext }, /* @__PURE__ */ React3.createElement(LocationContext.Provider, { children, value: locationContext }));
-  }
-  var defaultMethod = "get";
-  var defaultEncType = "application/x-www-form-urlencoded";
-  function isHtmlElement(object) {
-    return typeof HTMLElement !== "undefined" && object instanceof HTMLElement;
-  }
-  function isButtonElement(object) {
-    return isHtmlElement(object) && object.tagName.toLowerCase() === "button";
-  }
-  function isFormElement(object) {
-    return isHtmlElement(object) && object.tagName.toLowerCase() === "form";
-  }
-  function isInputElement(object) {
-    return isHtmlElement(object) && object.tagName.toLowerCase() === "input";
-  }
-  function isModifiedEvent(event) {
-    return !!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey);
-  }
-  function shouldProcessLinkClick(event, target) {
-    return event.button === 0 && // Ignore everything but left clicks
-    (!target || target === "_self") && // Let browser handle "target=_blank" etc.
-    !isModifiedEvent(event);
-  }
-  var _formDataSupportsSubmitter = null;
-  function isFormDataSubmitterSupported() {
-    if (_formDataSupportsSubmitter === null) {
-      try {
-        new FormData(
-          document.createElement("form"),
-          // @ts-expect-error if FormData supports the submitter parameter, this will throw
-          0
-        );
-        _formDataSupportsSubmitter = false;
-      } catch (e2) {
-        _formDataSupportsSubmitter = true;
-      }
-    }
-    return _formDataSupportsSubmitter;
-  }
-  var supportedFormEncTypes = /* @__PURE__ */ new Set([
-    "application/x-www-form-urlencoded",
-    "multipart/form-data",
-    "text/plain"
-  ]);
-  function getFormEncType(encType) {
-    if (encType != null && !supportedFormEncTypes.has(encType)) {
-      warning(
-        false,
-        `"${encType}" is not a valid \`encType\` for \`<Form>\`/\`<fetcher.Form>\` and will default to "${defaultEncType}"`
-      );
-      return null;
-    }
-    return encType;
-  }
-  function getFormSubmissionInfo(target, basename) {
-    let method;
-    let action;
-    let encType;
-    let formData;
-    let body;
-    if (isFormElement(target)) {
-      let attr = target.getAttribute("action");
-      action = attr ? stripBasename(attr, basename) : null;
-      method = target.getAttribute("method") || defaultMethod;
-      encType = getFormEncType(target.getAttribute("enctype")) || defaultEncType;
-      formData = new FormData(target);
-    } else if (isButtonElement(target) || isInputElement(target) && (target.type === "submit" || target.type === "image")) {
-      let form = target.form;
-      if (form == null) {
-        throw new Error(
-          `Cannot submit a <button> or <input type="submit"> without a <form>`
-        );
-      }
-      let attr = target.getAttribute("formaction") || form.getAttribute("action");
-      action = attr ? stripBasename(attr, basename) : null;
-      method = target.getAttribute("formmethod") || form.getAttribute("method") || defaultMethod;
-      encType = getFormEncType(target.getAttribute("formenctype")) || getFormEncType(form.getAttribute("enctype")) || defaultEncType;
-      formData = new FormData(form, target);
-      if (!isFormDataSubmitterSupported()) {
-        let { name, type, value } = target;
-        if (type === "image") {
-          let prefix = name ? `${name}.` : "";
-          formData.append(`${prefix}x`, "0");
-          formData.append(`${prefix}y`, "0");
-        } else if (name) {
-          formData.append(name, value);
-        }
-      }
-    } else if (isHtmlElement(target)) {
-      throw new Error(
-        `Cannot submit element that is not <form>, <button>, or <input type="submit|image">`
-      );
-    } else {
-      method = defaultMethod;
-      action = null;
-      encType = defaultEncType;
-      body = target;
-    }
-    if (formData && encType === "text/plain") {
-      body = formData;
-      formData = void 0;
-    }
-    return { action, method: method.toLowerCase(), encType, formData, body };
-  }
-  var objectProtoNames2 = Object.getOwnPropertyNames(Object.prototype).sort().join("\0");
-  var ESCAPE_LOOKUP = {
-    "&": "\\u0026",
-    ">": "\\u003e",
-    "<": "\\u003c",
-    "\u2028": "\\u2028",
-    "\u2029": "\\u2029"
-  };
-  var ESCAPE_REGEX = /[&><\u2028\u2029]/g;
-  function escapeHtml(html) {
-    return html.replace(ESCAPE_REGEX, (match) => ESCAPE_LOOKUP[match]);
-  }
-  function invariant2(value, message) {
-    if (value === false || value === null || typeof value === "undefined") {
-      throw new Error(message);
-    }
-  }
-  function singleFetchUrl(reqUrl, basename, trailingSlashAware, extension) {
-    let url = typeof reqUrl === "string" ? new URL(
-      reqUrl,
-      // This can be called during the SSR flow via PrefetchPageLinksImpl so
-      // don't assume window is available
-      typeof window === "undefined" ? "server://singlefetch/" : window.location.origin
-    ) : reqUrl;
-    if (trailingSlashAware) {
-      if (url.pathname.endsWith("/")) {
-        url.pathname = `${url.pathname}_.${extension}`;
-      } else {
-        url.pathname = `${url.pathname}.${extension}`;
-      }
-    } else {
-      if (url.pathname === "/") {
-        url.pathname = `_root.${extension}`;
-      } else if (basename && stripBasename(url.pathname, basename) === "/") {
-        url.pathname = `${removeTrailingSlash(basename)}/_root.${extension}`;
-      } else {
-        url.pathname = `${removeTrailingSlash(url.pathname)}.${extension}`;
-      }
-    }
-    return url;
-  }
-  async function loadRouteModule(route, routeModulesCache) {
-    if (route.id in routeModulesCache) {
-      return routeModulesCache[route.id];
-    }
-    try {
-      let routeModule = await import(
-        /* @vite-ignore */
-        /* webpackIgnore: true */
-        route.module
-      );
-      routeModulesCache[route.id] = routeModule;
-      return routeModule;
-    } catch (error) {
-      console.error(
-        `Error loading route module \`${route.module}\`, reloading page...`
-      );
-      console.error(error);
-      if (window.__reactRouterContext && window.__reactRouterContext.isSpaMode && // @ts-expect-error
-      import_meta.hot) {
-        throw error;
-      }
-      window.location.reload();
-      return new Promise(() => {
-      });
-    }
-  }
-  function isPageLinkDescriptor(object) {
-    return object != null && typeof object.page === "string";
-  }
-  function isHtmlLinkDescriptor(object) {
-    if (object == null) {
-      return false;
-    }
-    if (object.href == null) {
-      return object.rel === "preload" && typeof object.imageSrcSet === "string" && typeof object.imageSizes === "string";
-    }
-    return typeof object.rel === "string" && typeof object.href === "string";
-  }
-  async function getKeyedPrefetchLinks(matches, manifest, routeModules) {
-    let links = await Promise.all(
-      matches.map(async (match) => {
-        let route = manifest.routes[match.route.id];
-        if (route) {
-          let mod = await loadRouteModule(route, routeModules);
-          return mod.links ? mod.links() : [];
-        }
-        return [];
-      })
-    );
-    return dedupeLinkDescriptors(
-      links.flat(1).filter(isHtmlLinkDescriptor).filter((link) => link.rel === "stylesheet" || link.rel === "preload").map(
-        (link) => link.rel === "stylesheet" ? { ...link, rel: "prefetch", as: "style" } : { ...link, rel: "prefetch" }
-      )
-    );
-  }
-  function getNewMatchesForLinks(page, nextMatches, currentMatches, manifest, location, mode) {
-    let isNew = (match, index) => {
-      if (!currentMatches[index]) return true;
-      return match.route.id !== currentMatches[index].route.id;
     };
-    let matchPathChanged = (match, index) => {
-      return (
-        // param change, /users/123 -> /users/456
-        currentMatches[index].pathname !== match.pathname || // splat param changed, which is not present in match.path
-        // e.g. /files/images/avatar.jpg -> files/finances.xls
-        currentMatches[index].route.path?.endsWith("*") && currentMatches[index].params["*"] !== match.params["*"]
-      );
+  }
+  var Or = da(ft2);
+  var Er = da(_);
+  function En(e2, t) {
+    var n = _((e2 = ut2(e2)).l, (t = ut2(t)).l), r = _(e2.a, t.a), o = _(e2.b, t.b), i = _(e2.opacity, t.opacity);
+    return function(a) {
+      return e2.l = n(a), e2.a = r(a), e2.b = o(a), e2.opacity = i(a), e2 + "";
     };
-    if (mode === "assets") {
-      return nextMatches.filter(
-        (match, index) => isNew(match, index) || matchPathChanged(match, index)
-      );
-    }
-    if (mode === "data") {
-      return nextMatches.filter((match, index) => {
-        let manifestRoute = manifest.routes[match.route.id];
-        if (!manifestRoute || !manifestRoute.hasLoader) {
-          return false;
-        }
-        if (isNew(match, index) || matchPathChanged(match, index)) {
-          return true;
-        }
-        if (match.route.shouldRevalidate) {
-          let routeChoice = match.route.shouldRevalidate({
-            currentUrl: new URL(
-              location.pathname + location.search + location.hash,
-              window.origin
-            ),
-            currentParams: currentMatches[0]?.params || {},
-            nextUrl: new URL(page, window.origin),
-            nextParams: match.params,
-            defaultShouldRevalidate: true
-          });
-          if (typeof routeChoice === "boolean") {
-            return routeChoice;
-          }
-        }
-        return true;
-      });
-    }
-    return [];
   }
-  function getModuleLinkHrefs(matches, manifest, { includeHydrateFallback } = {}) {
-    return dedupeHrefs(
-      matches.map((match) => {
-        let route = manifest.routes[match.route.id];
-        if (!route) return [];
-        let hrefs = [route.module];
-        if (route.clientActionModule) {
-          hrefs = hrefs.concat(route.clientActionModule);
-        }
-        if (route.clientLoaderModule) {
-          hrefs = hrefs.concat(route.clientLoaderModule);
-        }
-        if (includeHydrateFallback && route.hydrateFallbackModule) {
-          hrefs = hrefs.concat(route.hydrateFallbackModule);
-        }
-        if (route.imports) {
-          hrefs = hrefs.concat(route.imports);
-        }
-        return hrefs;
-      }).flat(1)
-    );
+  function pa(e2) {
+    return function(t, n) {
+      var r = e2((t = qt(t)).h, (n = qt(n)).h), o = _(t.c, n.c), i = _(t.l, n.l), a = _(t.opacity, n.opacity);
+      return function(s) {
+        return t.h = r(s), t.c = o(s), t.l = i(s), t.opacity = a(s), t + "";
+      };
+    };
   }
-  function dedupeHrefs(hrefs) {
-    return [...new Set(hrefs)];
-  }
-  function sortKeys(obj) {
-    let sorted = {};
-    let keys = Object.keys(obj).sort();
-    for (let key of keys) {
-      sorted[key] = obj[key];
-    }
-    return sorted;
-  }
-  function dedupeLinkDescriptors(descriptors, preloads) {
-    let set = /* @__PURE__ */ new Set();
-    let preloadsSet = new Set(preloads);
-    return descriptors.reduce((deduped, descriptor) => {
-      let alreadyModulePreload = preloads && !isPageLinkDescriptor(descriptor) && descriptor.as === "script" && descriptor.href && preloadsSet.has(descriptor.href);
-      if (alreadyModulePreload) {
-        return deduped;
-      }
-      let key = JSON.stringify(sortKeys(descriptor));
-      if (!set.has(key)) {
-        set.add(key);
-        deduped.push({ key, link: descriptor });
-      }
-      return deduped;
-    }, []);
-  }
-  function useDataRouterContext2() {
-    let context = React8.useContext(DataRouterContext);
-    invariant2(
-      context,
-      "You must render this element inside a <DataRouterContext.Provider> element"
-    );
-    return context;
-  }
-  function useDataRouterStateContext() {
-    let context = React8.useContext(DataRouterStateContext);
-    invariant2(
-      context,
-      "You must render this element inside a <DataRouterStateContext.Provider> element"
-    );
-    return context;
-  }
-  var FrameworkContext = React8.createContext(void 0);
-  FrameworkContext.displayName = "FrameworkContext";
-  function useFrameworkContext() {
-    let context = React8.useContext(FrameworkContext);
-    invariant2(
-      context,
-      "You must render this element inside a <HydratedRouter> element"
-    );
-    return context;
-  }
-  function usePrefetchBehavior(prefetch, theirElementProps) {
-    let frameworkContext = React8.useContext(FrameworkContext);
-    let [maybePrefetch, setMaybePrefetch] = React8.useState(false);
-    let [shouldPrefetch, setShouldPrefetch] = React8.useState(false);
-    let { onFocus, onBlur, onMouseEnter, onMouseLeave, onTouchStart } = theirElementProps;
-    let ref = React8.useRef(null);
-    React8.useEffect(() => {
-      if (prefetch === "render") {
-        setShouldPrefetch(true);
-      }
-      if (prefetch === "viewport") {
-        let callback = (entries) => {
-          entries.forEach((entry) => {
-            setShouldPrefetch(entry.isIntersecting);
-          });
-        };
-        let observer = new IntersectionObserver(callback, { threshold: 0.5 });
-        if (ref.current) observer.observe(ref.current);
-        return () => {
-          observer.disconnect();
+  var Ar = pa(ft2);
+  var Dr = pa(_);
+  function fa(e2) {
+    return (function t(n) {
+      n = +n;
+      function r(o, i) {
+        var a = e2((o = dt2(o)).h, (i = dt2(i)).h), s = _(o.s, i.s), l2 = _(o.l, i.l), c = _(o.opacity, i.opacity);
+        return function(u) {
+          return o.h = a(u), o.s = s(u), o.l = l2(Math.pow(u, n)), o.opacity = c(u), o + "";
         };
       }
-    }, [prefetch]);
-    React8.useEffect(() => {
-      if (maybePrefetch) {
-        let id2 = setTimeout(() => {
-          setShouldPrefetch(true);
-        }, 100);
-        return () => {
-          clearTimeout(id2);
-        };
-      }
-    }, [maybePrefetch]);
-    let setIntent = () => {
-      setMaybePrefetch(true);
-    };
-    let cancelIntent = () => {
-      setMaybePrefetch(false);
-      setShouldPrefetch(false);
-    };
-    if (!frameworkContext) {
-      return [false, ref, {}];
-    }
-    if (prefetch !== "intent") {
-      return [shouldPrefetch, ref, {}];
-    }
-    return [
-      shouldPrefetch,
-      ref,
-      {
-        onFocus: composeEventHandlers(onFocus, setIntent),
-        onBlur: composeEventHandlers(onBlur, cancelIntent),
-        onMouseEnter: composeEventHandlers(onMouseEnter, setIntent),
-        onMouseLeave: composeEventHandlers(onMouseLeave, cancelIntent),
-        onTouchStart: composeEventHandlers(onTouchStart, setIntent)
-      }
-    ];
+      return r.gamma = t, r;
+    })(1);
   }
-  function composeEventHandlers(theirHandler, ourHandler) {
-    return (event) => {
-      theirHandler && theirHandler(event);
-      if (!event.defaultPrevented) {
-        ourHandler(event);
-      }
+  var Ir = fa(ft2);
+  var Fr = fa(_);
+  function Vr(e2) {
+    return function() {
+      return e2;
     };
   }
-  function PrefetchPageLinks({ page, ...linkProps }) {
-    let rsc = useIsRSCRouterContext();
-    let { nonce: contextNonce } = useFrameworkContext();
-    let { router } = useDataRouterContext2();
-    let matches = React8.useMemo(
-      () => matchRoutes(router.routes, page, router.basename),
-      [router.routes, page, router.basename]
-    );
-    if (!matches) {
-      return null;
+  function Hr(e2) {
+    return +e2;
+  }
+  var ma = [0, 1];
+  function ht2(e2) {
+    return e2;
+  }
+  function Br(e2, t) {
+    return (t -= e2 = +e2) ? function(n) {
+      return (n - e2) / t;
+    } : Vr(isNaN(t) ? NaN : 0.5);
+  }
+  function Zl(e2, t) {
+    var n;
+    return e2 > t && (n = e2, e2 = t, t = n), function(r) {
+      return Math.max(e2, Math.min(t, r));
+    };
+  }
+  function Kl(e2, t, n) {
+    var r = e2[0], o = e2[1], i = t[0], a = t[1];
+    return o < r ? (r = Br(o, r), i = n(a, i)) : (r = Br(r, o), i = n(i, a)), function(s) {
+      return i(r(s));
+    };
+  }
+  function Gl(e2, t, n) {
+    var r = Math.min(e2.length, t.length) - 1, o = new Array(r), i = new Array(r), a = -1;
+    for (e2[r] < e2[0] && (e2 = e2.slice().reverse(), t = t.slice().reverse()); ++a < r; ) o[a] = Br(e2[a], e2[a + 1]), i[a] = n(t[a], t[a + 1]);
+    return function(s) {
+      var l2 = vr(e2, s, 1, r) - 1;
+      return i[l2](o[l2](s));
+    };
+  }
+  function ha(e2, t) {
+    return t.domain(e2.domain()).range(e2.range()).interpolate(e2.interpolate()).clamp(e2.clamp()).unknown(e2.unknown());
+  }
+  function Yl() {
+    var e2 = ma, t = ma, n = We2, r, o, i, a = ht2, s, l2, c;
+    function u() {
+      var p = Math.min(e2.length, t.length);
+      return a !== ht2 && (a = Zl(e2[0], e2[p - 1])), s = p > 2 ? Gl : Kl, l2 = c = null, d;
     }
-    if (linkProps.nonce == null && contextNonce) {
-      linkProps = { ...linkProps, nonce: contextNonce };
+    function d(p) {
+      return p == null || isNaN(p = +p) ? i : (l2 || (l2 = s(e2.map(r), t, n)))(r(a(p)));
     }
-    if (rsc) {
-      return /* @__PURE__ */ React8.createElement(RSCPrefetchPageLinksImpl, { page, matches, ...linkProps });
-    }
-    return /* @__PURE__ */ React8.createElement(PrefetchPageLinksImpl, { page, matches, ...linkProps });
+    return d.invert = function(p) {
+      return a(o((c || (c = s(t, e2.map(r), Ne2)))(p)));
+    }, d.domain = function(p) {
+      return arguments.length ? (e2 = Array.from(p, Hr), u()) : e2.slice();
+    }, d.range = function(p) {
+      return arguments.length ? (t = Array.from(p), u()) : t.slice();
+    }, d.rangeRound = function(p) {
+      return t = Array.from(p), n = Ut, u();
+    }, d.clamp = function(p) {
+      return arguments.length ? (a = p ? true : ht2, u()) : a !== ht2;
+    }, d.interpolate = function(p) {
+      return arguments.length ? (n = p, u()) : n;
+    }, d.unknown = function(p) {
+      return arguments.length ? (i = p, d) : i;
+    }, function(p, f2) {
+      return r = p, o = f2, u();
+    };
   }
-  function useKeyedPrefetchLinks(matches) {
-    let { manifest, routeModules } = useFrameworkContext();
-    let [keyedPrefetchLinks, setKeyedPrefetchLinks] = React8.useState([]);
-    React8.useEffect(() => {
-      let interrupted = false;
-      void getKeyedPrefetchLinks(matches, manifest, routeModules).then(
-        (links) => {
-          if (!interrupted) {
-            setKeyedPrefetchLinks(links);
-          }
-        }
-      );
-      return () => {
-        interrupted = true;
-      };
-    }, [matches, manifest, routeModules]);
-    return keyedPrefetchLinks;
+  function _r() {
+    return Yl()(ht2, ht2);
   }
-  function RSCPrefetchPageLinksImpl({
-    page,
-    matches: nextMatches,
-    ...linkProps
-  }) {
-    let location = useLocation();
-    let { future } = useFrameworkContext();
-    let { basename } = useDataRouterContext2();
-    let dataHrefs = React8.useMemo(() => {
-      if (page === location.pathname + location.search + location.hash) {
-        return [];
-      }
-      let url = singleFetchUrl(
-        page,
-        basename,
-        future.v8_trailingSlashAwareDataRequests,
-        "rsc"
-      );
-      let hasSomeRoutesWithShouldRevalidate = false;
-      let targetRoutes = [];
-      for (let match of nextMatches) {
-        if (typeof match.route.shouldRevalidate === "function") {
-          hasSomeRoutesWithShouldRevalidate = true;
-        } else {
-          targetRoutes.push(match.route.id);
-        }
-      }
-      if (hasSomeRoutesWithShouldRevalidate && targetRoutes.length > 0) {
-        url.searchParams.set("_routes", targetRoutes.join(","));
-      }
-      return [url.pathname + url.search];
-    }, [
-      basename,
-      future.v8_trailingSlashAwareDataRequests,
-      page,
-      location,
-      nextMatches
-    ]);
-    return /* @__PURE__ */ React8.createElement(React8.Fragment, null, dataHrefs.map((href) => /* @__PURE__ */ React8.createElement("link", { key: href, rel: "prefetch", as: "fetch", href, ...linkProps })));
+  function ga(e2) {
+    return Math.abs(e2 = Math.round(e2)) >= 1e21 ? e2.toLocaleString("en").replace(/,/g, "") : e2.toString(10);
   }
-  function PrefetchPageLinksImpl({
-    page,
-    matches: nextMatches,
-    ...linkProps
-  }) {
-    let location = useLocation();
-    let { future, manifest, routeModules } = useFrameworkContext();
-    let { basename } = useDataRouterContext2();
-    let { loaderData, matches } = useDataRouterStateContext();
-    let newMatchesForData = React8.useMemo(
-      () => getNewMatchesForLinks(
-        page,
-        nextMatches,
-        matches,
-        manifest,
-        location,
-        "data"
-      ),
-      [page, nextMatches, matches, manifest, location]
-    );
-    let newMatchesForAssets = React8.useMemo(
-      () => getNewMatchesForLinks(
-        page,
-        nextMatches,
-        matches,
-        manifest,
-        location,
-        "assets"
-      ),
-      [page, nextMatches, matches, manifest, location]
-    );
-    let dataHrefs = React8.useMemo(() => {
-      if (page === location.pathname + location.search + location.hash) {
-        return [];
-      }
-      let routesParams = /* @__PURE__ */ new Set();
-      let foundOptOutRoute = false;
-      nextMatches.forEach((m) => {
-        let manifestRoute = manifest.routes[m.route.id];
-        if (!manifestRoute || !manifestRoute.hasLoader) {
-          return;
-        }
-        if (!newMatchesForData.some((m2) => m2.route.id === m.route.id) && m.route.id in loaderData && routeModules[m.route.id]?.shouldRevalidate) {
-          foundOptOutRoute = true;
-        } else if (manifestRoute.hasClientLoader) {
-          foundOptOutRoute = true;
-        } else {
-          routesParams.add(m.route.id);
-        }
-      });
-      if (routesParams.size === 0) {
-        return [];
-      }
-      let url = singleFetchUrl(
-        page,
-        basename,
-        future.v8_trailingSlashAwareDataRequests,
-        "data"
-      );
-      if (foundOptOutRoute && routesParams.size > 0) {
-        url.searchParams.set(
-          "_routes",
-          nextMatches.filter((m) => routesParams.has(m.route.id)).map((m) => m.route.id).join(",")
-        );
-      }
-      return [url.pathname + url.search];
-    }, [
-      basename,
-      future.v8_trailingSlashAwareDataRequests,
-      loaderData,
-      location,
-      manifest,
-      newMatchesForData,
-      nextMatches,
-      page,
-      routeModules
-    ]);
-    let moduleHrefs = React8.useMemo(
-      () => getModuleLinkHrefs(newMatchesForAssets, manifest),
-      [newMatchesForAssets, manifest]
-    );
-    let keyedPrefetchLinks = useKeyedPrefetchLinks(newMatchesForAssets);
-    return /* @__PURE__ */ React8.createElement(React8.Fragment, null, dataHrefs.map((href) => /* @__PURE__ */ React8.createElement("link", { key: href, rel: "prefetch", as: "fetch", href, ...linkProps })), moduleHrefs.map((href) => /* @__PURE__ */ React8.createElement("link", { key: href, rel: "modulepreload", href, ...linkProps })), keyedPrefetchLinks.map(({ key, link }) => (
-      // these don't spread `linkProps` because they are full link descriptors
-      // already with their own props
-      /* @__PURE__ */ React8.createElement(
-        "link",
-        {
-          key,
-          nonce: linkProps.nonce,
-          ...link,
-          crossOrigin: link.crossOrigin ?? linkProps.crossOrigin
-        }
-      )
-    )));
+  function Ue2(e2, t) {
+    if ((n = (e2 = t ? e2.toExponential(t - 1) : e2.toExponential()).indexOf("e")) < 0) return null;
+    var n, r = e2.slice(0, n);
+    return [r.length > 1 ? r[0] + r.slice(2) : r, +e2.slice(n + 1)];
   }
-  function mergeRefs(...refs) {
-    return (value) => {
-      refs.forEach((ref) => {
-        if (typeof ref === "function") {
-          ref(value);
-        } else if (ref != null) {
-          ref.current = value;
-        }
+  function fe2(e2) {
+    return e2 = Ue2(Math.abs(e2)), e2 ? e2[1] : NaN;
+  }
+  function va(e2, t) {
+    return function(n, r) {
+      for (var o = n.length, i = [], a = 0, s = e2[0], l2 = 0; o > 0 && s > 0 && (l2 + s + 1 > r && (s = Math.max(1, r - l2)), i.push(n.substring(o -= s, o + s)), !((l2 += s + 1) > r)); ) s = e2[a = (a + 1) % e2.length];
+      return i.reverse().join(t);
+    };
+  }
+  function ba(e2) {
+    return function(t) {
+      return t.replace(/[0-9]/g, function(n) {
+        return e2[+n];
       });
     };
   }
-  var isBrowser2 = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
-  try {
-    if (isBrowser2) {
-      window.__reactRouterVersion = // @ts-expect-error
-      "7.18.3";
-    }
-  } catch (e2) {
+  var Xl = /^(?:(.)?([<>=^]))?([+\-( ])?([$#])?(0)?(\d+)?(,)?(\.\d+)?(~)?([a-z%])?$/i;
+  function Pe2(e2) {
+    if (!(t = Xl.exec(e2))) throw new Error("invalid format: " + e2);
+    var t;
+    return new An({ fill: t[1], align: t[2], sign: t[3], symbol: t[4], zero: t[5], width: t[6], comma: t[7], precision: t[8] && t[8].slice(1), trim: t[9], type: t[10] });
   }
-  function HistoryRouter({
-    basename,
-    children,
-    history,
-    useTransitions
-  }) {
-    let [state, setStateImpl] = React10.useState({
-      action: history.action,
-      location: history.location
-    });
-    let setState = React10.useCallback(
-      (newState) => {
-        if (useTransitions === false) {
-          setStateImpl(newState);
-        } else {
-          React10.startTransition(() => setStateImpl(newState));
-        }
-      },
-      [useTransitions]
-    );
-    React10.useLayoutEffect(() => history.listen(setState), [history, setState]);
-    return /* @__PURE__ */ React10.createElement(
-      Router,
-      {
-        basename,
-        children,
-        location: state.location,
-        navigationType: state.action,
-        navigator: history,
-        useTransitions
-      }
-    );
+  Pe2.prototype = An.prototype;
+  function An(e2) {
+    this.fill = e2.fill === void 0 ? " " : e2.fill + "", this.align = e2.align === void 0 ? ">" : e2.align + "", this.sign = e2.sign === void 0 ? "-" : e2.sign + "", this.symbol = e2.symbol === void 0 ? "" : e2.symbol + "", this.zero = !!e2.zero, this.width = e2.width === void 0 ? void 0 : +e2.width, this.comma = !!e2.comma, this.precision = e2.precision === void 0 ? void 0 : +e2.precision, this.trim = !!e2.trim, this.type = e2.type === void 0 ? "" : e2.type + "";
   }
-  HistoryRouter.displayName = "unstable_HistoryRouter";
-  var Link = React10.forwardRef(
-    function LinkWithRef({
-      onClick,
-      discover = "render",
-      prefetch = "none",
-      relative,
-      reloadDocument,
-      replace: replace2,
-      mask,
-      state,
-      target,
-      to,
-      preventScrollReset,
-      viewTransition,
-      defaultShouldRevalidate,
-      ...rest
-    }, forwardedRef) {
-      let { basename, navigator: navigator2, useTransitions } = React10.useContext(NavigationContext);
-      let isAbsolute = typeof to === "string" && ABSOLUTE_URL_REGEX.test(to);
-      let parsed = parseToInfo(to, basename);
-      to = parsed.to;
-      let href = useHref(to, { relative });
-      let location = useLocation();
-      let maskedHref = null;
-      if (mask) {
-        let resolved = resolveTo(
-          mask,
-          [],
-          location.mask ? location.mask.pathname : "/",
-          true
-        );
-        if (basename !== "/") {
-          resolved.pathname = resolved.pathname === "/" ? basename : joinPaths([basename, resolved.pathname]);
-        }
-        maskedHref = navigator2.createHref(resolved);
-      }
-      let [shouldPrefetch, prefetchRef, prefetchHandlers] = usePrefetchBehavior(
-        prefetch,
-        rest
-      );
-      let internalOnClick = useLinkClickHandler(to, {
-        replace: replace2,
-        mask,
-        state,
-        target,
-        preventScrollReset,
-        relative,
-        viewTransition,
-        defaultShouldRevalidate,
-        useTransitions
-      });
-      function handleClick(event) {
-        if (onClick) onClick(event);
-        if (!event.defaultPrevented) {
-          internalOnClick(event);
-        }
-      }
-      let isSpaLink = !(parsed.isExternal || reloadDocument);
-      let link = (
-        // eslint-disable-next-line jsx-a11y/anchor-has-content
-        /* @__PURE__ */ React10.createElement(
-          "a",
-          {
-            ...rest,
-            ...prefetchHandlers,
-            href: (isSpaLink ? maskedHref : void 0) || parsed.absoluteURL || href,
-            onClick: isSpaLink ? handleClick : onClick,
-            ref: mergeRefs(forwardedRef, prefetchRef),
-            target,
-            "data-discover": !isAbsolute && discover === "render" ? "true" : void 0
-          }
-        )
-      );
-      return shouldPrefetch && !isAbsolute ? /* @__PURE__ */ React10.createElement(React10.Fragment, null, link, /* @__PURE__ */ React10.createElement(PrefetchPageLinks, { page: href })) : link;
-    }
-  );
-  Link.displayName = "Link";
-  var NavLink = React10.forwardRef(
-    function NavLinkWithRef({
-      "aria-current": ariaCurrentProp = "page",
-      caseSensitive = false,
-      className: classNameProp = "",
-      end = false,
-      style: styleProp,
-      to,
-      viewTransition,
-      children,
-      ...rest
-    }, ref) {
-      let path = useResolvedPath(to, { relative: rest.relative });
-      let location = useLocation();
-      let routerState = React10.useContext(DataRouterStateContext);
-      let { navigator: navigator2, basename } = React10.useContext(NavigationContext);
-      let isTransitioning = routerState != null && // Conditional usage is OK here because the usage of a data router is static
-      // eslint-disable-next-line react-hooks/rules-of-hooks
-      useViewTransitionState(path) && viewTransition === true;
-      let toPathname = navigator2.encodeLocation ? navigator2.encodeLocation(path).pathname : path.pathname;
-      let locationPathname = location.pathname;
-      let nextLocationPathname = routerState && routerState.navigation && routerState.navigation.location ? routerState.navigation.location.pathname : null;
-      if (!caseSensitive) {
-        locationPathname = locationPathname.toLowerCase();
-        nextLocationPathname = nextLocationPathname ? nextLocationPathname.toLowerCase() : null;
-        toPathname = toPathname.toLowerCase();
-      }
-      if (nextLocationPathname && basename) {
-        nextLocationPathname = stripBasename(nextLocationPathname, basename) || nextLocationPathname;
-      }
-      const endSlashPosition = toPathname !== "/" && toPathname.endsWith("/") ? toPathname.length - 1 : toPathname.length;
-      let isActive = locationPathname === toPathname || !end && locationPathname.startsWith(toPathname) && locationPathname.charAt(endSlashPosition) === "/";
-      let isPending = nextLocationPathname != null && (nextLocationPathname === toPathname || !end && nextLocationPathname.startsWith(toPathname) && nextLocationPathname.charAt(toPathname.length) === "/");
-      let renderProps = {
-        isActive,
-        isPending,
-        isTransitioning
-      };
-      let ariaCurrent = isActive ? ariaCurrentProp : void 0;
-      let className;
-      if (typeof classNameProp === "function") {
-        className = classNameProp(renderProps);
-      } else {
-        className = [
-          classNameProp,
-          isActive ? "active" : null,
-          isPending ? "pending" : null,
-          isTransitioning ? "transitioning" : null
-        ].filter(Boolean).join(" ");
-      }
-      let style = typeof styleProp === "function" ? styleProp(renderProps) : styleProp;
-      return /* @__PURE__ */ React10.createElement(
-        Link,
-        {
-          ...rest,
-          "aria-current": ariaCurrent,
-          className,
-          ref,
-          style,
-          to,
-          viewTransition
-        },
-        typeof children === "function" ? children(renderProps) : children
-      );
-    }
-  );
-  NavLink.displayName = "NavLink";
-  var Form = React10.forwardRef(
-    ({
-      discover = "render",
-      fetcherKey,
-      navigate,
-      reloadDocument,
-      replace: replace2,
-      state,
-      method = defaultMethod,
-      action,
-      onSubmit,
-      relative,
-      preventScrollReset,
-      viewTransition,
-      defaultShouldRevalidate,
-      ...props
-    }, forwardedRef) => {
-      let { useTransitions } = React10.useContext(NavigationContext);
-      let submit = useSubmit();
-      let formAction = useFormAction(action, { relative });
-      let formMethod = method.toLowerCase() === "get" ? "get" : "post";
-      let isAbsolute = typeof action === "string" && ABSOLUTE_URL_REGEX.test(action);
-      let submitHandler = (event) => {
-        onSubmit && onSubmit(event);
-        if (event.defaultPrevented) return;
-        event.preventDefault();
-        let submitter = event.nativeEvent.submitter;
-        let submitMethod = submitter?.getAttribute("formmethod") || method;
-        let doSubmit = () => submit(submitter || event.currentTarget, {
-          fetcherKey,
-          method: submitMethod,
-          navigate,
-          replace: replace2,
-          state,
-          relative,
-          preventScrollReset,
-          viewTransition,
-          defaultShouldRevalidate
-        });
-        if (useTransitions && navigate !== false) {
-          React10.startTransition(() => doSubmit());
-        } else {
-          doSubmit();
-        }
-      };
-      return /* @__PURE__ */ React10.createElement(
-        "form",
-        {
-          ref: forwardedRef,
-          method: formMethod,
-          action: formAction,
-          onSubmit: reloadDocument ? onSubmit : submitHandler,
-          ...props,
-          "data-discover": !isAbsolute && discover === "render" ? "true" : void 0
-        }
-      );
-    }
-  );
-  Form.displayName = "Form";
-  function ScrollRestoration({
-    getKey,
-    storageKey,
-    ...props
-  }) {
-    let remixContext = React10.useContext(FrameworkContext);
-    let { basename } = React10.useContext(NavigationContext);
-    let location = useLocation();
-    let matches = useMatches();
-    useScrollRestoration({ getKey, storageKey });
-    let ssrKey = React10.useMemo(
-      () => {
-        if (!remixContext || !getKey) return null;
-        let userKey = getScrollRestorationKey(
-          location,
-          matches,
-          basename,
-          getKey
-        );
-        return userKey !== location.key ? userKey : null;
-      },
-      // Nah, we only need this the first time for the SSR render
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      []
-    );
-    if (!remixContext || remixContext.isSpaMode) {
-      return null;
-    }
-    let restoreScroll = ((storageKey2, restoreKey) => {
-      if (!window.history.state || !window.history.state.key) {
-        let key = Math.random().toString(32).slice(2);
-        window.history.replaceState({ key }, "");
-      }
-      try {
-        let positions = JSON.parse(sessionStorage.getItem(storageKey2) || "{}");
-        let storedY = positions[restoreKey || window.history.state.key];
-        if (typeof storedY === "number") {
-          window.scrollTo(0, storedY);
-        }
-      } catch (error) {
-        console.error(error);
-        sessionStorage.removeItem(storageKey2);
-      }
-    }).toString();
-    if (props.nonce == null && remixContext?.nonce) {
-      props.nonce = remixContext.nonce;
-    }
-    return /* @__PURE__ */ React10.createElement(
-      "script",
-      {
-        ...props,
-        suppressHydrationWarning: true,
-        dangerouslySetInnerHTML: {
-          __html: `(${restoreScroll})(${escapeHtml(
-            JSON.stringify(storageKey || SCROLL_RESTORATION_STORAGE_KEY)
-          )}, ${escapeHtml(JSON.stringify(ssrKey))})`
-        }
-      }
-    );
-  }
-  ScrollRestoration.displayName = "ScrollRestoration";
-  function getDataRouterConsoleError2(hookName) {
-    return `${hookName} must be used within a data router.  See https://reactrouter.com/en/main/routers/picking-a-router.`;
-  }
-  function useDataRouterContext3(hookName) {
-    let ctx = React10.useContext(DataRouterContext);
-    invariant(ctx, getDataRouterConsoleError2(hookName));
-    return ctx;
-  }
-  function useDataRouterState2(hookName) {
-    let state = React10.useContext(DataRouterStateContext);
-    invariant(state, getDataRouterConsoleError2(hookName));
-    return state;
-  }
-  function useLinkClickHandler(to, {
-    target,
-    replace: replaceProp,
-    mask,
-    state,
-    preventScrollReset,
-    relative,
-    viewTransition,
-    defaultShouldRevalidate,
-    useTransitions
-  } = {}) {
-    let navigate = useNavigate();
-    let location = useLocation();
-    let path = useResolvedPath(to, { relative });
-    return React10.useCallback(
-      (event) => {
-        if (shouldProcessLinkClick(event, target)) {
-          event.preventDefault();
-          let replace2 = replaceProp !== void 0 ? replaceProp : createPath(location) === createPath(path);
-          let doNavigate = () => navigate(to, {
-            replace: replace2,
-            mask,
-            state,
-            preventScrollReset,
-            relative,
-            viewTransition,
-            defaultShouldRevalidate
-          });
-          if (useTransitions) {
-            React10.startTransition(() => doNavigate());
-          } else {
-            doNavigate();
-          }
-        }
-      },
-      [
-        location,
-        navigate,
-        path,
-        replaceProp,
-        mask,
-        state,
-        target,
-        to,
-        preventScrollReset,
-        relative,
-        viewTransition,
-        defaultShouldRevalidate,
-        useTransitions
-      ]
-    );
-  }
-  var fetcherId = 0;
-  var getUniqueFetcherId = () => `__${String(++fetcherId)}__`;
-  function useSubmit() {
-    let { router } = useDataRouterContext3(
-      "useSubmit"
-      /* UseSubmit */
-    );
-    let { basename } = React10.useContext(NavigationContext);
-    let currentRouteId = useRouteId();
-    let routerFetch = router.fetch;
-    let routerNavigate = router.navigate;
-    return React10.useCallback(
-      async (target, options = {}) => {
-        let { action, method, encType, formData, body } = getFormSubmissionInfo(
-          target,
-          basename
-        );
-        if (options.navigate === false) {
-          let key = options.fetcherKey || getUniqueFetcherId();
-          await routerFetch(key, currentRouteId, options.action || action, {
-            defaultShouldRevalidate: options.defaultShouldRevalidate,
-            preventScrollReset: options.preventScrollReset,
-            formData,
-            body,
-            formMethod: options.method || method,
-            formEncType: options.encType || encType,
-            flushSync: options.flushSync
-          });
-        } else {
-          await routerNavigate(options.action || action, {
-            defaultShouldRevalidate: options.defaultShouldRevalidate,
-            preventScrollReset: options.preventScrollReset,
-            formData,
-            body,
-            formMethod: options.method || method,
-            formEncType: options.encType || encType,
-            replace: options.replace,
-            state: options.state,
-            fromRouteId: currentRouteId,
-            flushSync: options.flushSync,
-            viewTransition: options.viewTransition
-          });
-        }
-      },
-      [routerFetch, routerNavigate, basename, currentRouteId]
-    );
-  }
-  function useFormAction(action, { relative } = {}) {
-    let { basename } = React10.useContext(NavigationContext);
-    let routeContext = React10.useContext(RouteContext);
-    invariant(routeContext, "useFormAction must be used inside a RouteContext");
-    let [match] = routeContext.matches.slice(-1);
-    let path = { ...useResolvedPath(action ? action : ".", { relative }) };
-    let location = useLocation();
-    if (action == null) {
-      path.search = location.search;
-      let params = new URLSearchParams(path.search);
-      let indexValues = params.getAll("index");
-      let hasNakedIndexParam = indexValues.some((v) => v === "");
-      if (hasNakedIndexParam) {
-        params.delete("index");
-        indexValues.filter((v) => v).forEach((v) => params.append("index", v));
-        let qs = params.toString();
-        path.search = qs ? `?${qs}` : "";
-      }
-    }
-    if ((!action || action === ".") && match.route.index) {
-      path.search = path.search ? path.search.replace(/^\?/, "?index&") : "?index";
-    }
-    if (basename !== "/") {
-      path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
-    }
-    return createPath(path);
-  }
-  var SCROLL_RESTORATION_STORAGE_KEY = "react-router-scroll-positions";
-  var savedScrollPositions = {};
-  function getScrollRestorationKey(location, matches, basename, getKey) {
-    let key = null;
-    if (getKey) {
-      if (basename !== "/") {
-        key = getKey(
-          {
-            ...location,
-            pathname: stripBasename(location.pathname, basename) || location.pathname
-          },
-          matches
-        );
-      } else {
-        key = getKey(location, matches);
-      }
-    }
-    if (key == null) {
-      key = location.key;
-    }
-    return key;
-  }
-  function useScrollRestoration({
-    getKey,
-    storageKey
-  } = {}) {
-    let { router } = useDataRouterContext3(
-      "useScrollRestoration"
-      /* UseScrollRestoration */
-    );
-    let { restoreScrollPosition, preventScrollReset } = useDataRouterState2(
-      "useScrollRestoration"
-      /* UseScrollRestoration */
-    );
-    let { basename } = React10.useContext(NavigationContext);
-    let location = useLocation();
-    let matches = useMatches();
-    let navigation = useNavigation();
-    React10.useEffect(() => {
-      window.history.scrollRestoration = "manual";
-      return () => {
-        window.history.scrollRestoration = "auto";
-      };
-    }, []);
-    usePageHide(
-      React10.useCallback(() => {
-        if (navigation.state === "idle") {
-          let key = getScrollRestorationKey(location, matches, basename, getKey);
-          savedScrollPositions[key] = window.scrollY;
-        }
-        try {
-          sessionStorage.setItem(
-            storageKey || SCROLL_RESTORATION_STORAGE_KEY,
-            JSON.stringify(savedScrollPositions)
-          );
-        } catch (error) {
-          warning(
-            false,
-            `Failed to save scroll positions in sessionStorage, <ScrollRestoration /> will not work properly (${error}).`
-          );
-        }
-        window.history.scrollRestoration = "auto";
-      }, [navigation.state, getKey, basename, location, matches, storageKey])
-    );
-    if (typeof document !== "undefined") {
-      React10.useLayoutEffect(() => {
-        try {
-          let sessionPositions = sessionStorage.getItem(
-            storageKey || SCROLL_RESTORATION_STORAGE_KEY
-          );
-          if (sessionPositions) {
-            savedScrollPositions = JSON.parse(sessionPositions);
-          }
-        } catch (e2) {
-        }
-      }, [storageKey]);
-      React10.useLayoutEffect(() => {
-        let disableScrollRestoration = router?.enableScrollRestoration(
-          savedScrollPositions,
-          () => window.scrollY,
-          getKey ? (location2, matches2) => getScrollRestorationKey(location2, matches2, basename, getKey) : void 0
-        );
-        return () => disableScrollRestoration && disableScrollRestoration();
-      }, [router, basename, getKey]);
-      React10.useLayoutEffect(() => {
-        if (restoreScrollPosition === false) {
-          return;
-        }
-        if (typeof restoreScrollPosition === "number") {
-          window.scrollTo(0, restoreScrollPosition);
-          return;
-        }
-        try {
-          if (location.hash) {
-            let el2 = document.getElementById(
-              decodeURIComponent(location.hash.slice(1))
-            );
-            if (el2) {
-              el2.scrollIntoView();
-              return;
-            }
-          }
-        } catch {
-          warning(
-            false,
-            `"${location.hash.slice(
-              1
-            )}" is not a decodable element ID. The view will not scroll to it.`
-          );
-        }
-        if (preventScrollReset === true) {
-          return;
-        }
-        window.scrollTo(0, 0);
-      }, [location, restoreScrollPosition, preventScrollReset]);
-    }
-  }
-  function usePageHide(callback, options) {
-    let { capture } = options || {};
-    React10.useEffect(() => {
-      let opts = capture != null ? { capture } : void 0;
-      window.addEventListener("pagehide", callback, opts);
-      return () => {
-        window.removeEventListener("pagehide", callback, opts);
-      };
-    }, [callback, capture]);
-  }
-  function useViewTransitionState(to, { relative } = {}) {
-    let vtContext = React10.useContext(ViewTransitionContext);
-    invariant(
-      vtContext != null,
-      "`useViewTransitionState` must be used within `react-router-dom`'s `RouterProvider`.  Did you accidentally import `RouterProvider` from `react-router`?"
-    );
-    let { basename } = useDataRouterContext3(
-      "useViewTransitionState"
-      /* useViewTransitionState */
-    );
-    let path = useResolvedPath(to, { relative });
-    if (!vtContext.isTransitioning) {
-      return false;
-    }
-    let currentPath = stripBasename(vtContext.currentLocation.pathname, basename) || vtContext.currentLocation.pathname;
-    let nextPath = stripBasename(vtContext.nextLocation.pathname, basename) || vtContext.nextLocation.pathname;
-    return matchPath(path.pathname, nextPath) != null || matchPath(path.pathname, currentPath) != null;
-  }
-
-  // ../../opt/files/kit/index.tsx
-  var import_jsx_runtime26 = __toESM(require_jsx_runtime());
-  function RouteBridge() {
-    const location = useLocation();
-    const navigate = useNavigate();
-    (0, import_react29.useEffect)(() => {
-      window.instinctFile.route(location.pathname + location.search + location.hash);
-    }, [location]);
-    (0, import_react29.useEffect)(() => {
-      const restore = (event) => navigate(event.detail, { replace: true });
-      window.addEventListener("instinct-route", restore);
-      return () => window.removeEventListener("instinct-route", restore);
-    }, [navigate]);
-    return null;
-  }
-  function FileRouter({ children }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(MemoryRouter, { initialEntries: [window.instinctFile.initialRoute], children: [
-      /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(RouteBridge, {}),
-      children
-    ] });
-  }
-
-  // src/App.tsx
-  var import_react30 = __toESM(require_react());
-
-  // src/emojis/1f382.svg
-  var f382_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PGVsbGlwc2UgZmlsbD0iIzg4OTlBNiIgY3g9IjE4IiBjeT0iMjYiIHJ4PSIxOCIgcnk9IjEwIi8+PGVsbGlwc2UgZmlsbD0iI0NDRDZERCIgY3g9IjE4IiBjeT0iMjQuMjUiIHJ4PSIxOCIgcnk9IjEwIi8+PHBhdGggZmlsbD0iI0REMkU0NCIgZD0iTTMyLjY3NSAyMy42ODVjMCA0LjI2LTYuNTcgNy43MTItMTQuNjc1IDcuNzEyUzMuMzI1IDI3Ljk0NSAzLjMyNSAyMy42ODVjMC00LjI1OCA2LjU3LTcuNzExIDE0LjY3NS03LjcxMSA4LjEwNCAwIDE0LjY3NSAzLjQ1MyAxNC42NzUgNy43MTF6Ii8+PHBhdGggZmlsbD0iI0Y0QUJCQSIgZD0iTTMyLjIzMyAyMi41NDNjMCA5Ljg1NC0yOC40NjYgOS44NTQtMjguNDY2IDB2LTguNzU5aDI4LjQ2NnY4Ljc1OXoiLz48cGF0aCBmaWxsPSIjREQyRTQ0IiBkPSJNMTcuOTg0IDE4LjE2NmMtOC45ODQgMC0xNC4yMTgtNC4xMzItMTQuMjE4LTQuMTMycy0uMDE2LjkyNC0uMDE2IDEuNjg1YzAgMCAuMDMyIDQuODk4IDIuNTcyIDQuODk4IDIuNDU5IDAgMi4yOCAyLjM0OCAzLjgzNCAyLjU5MSAxLjU0MS4yNDEgMS43MTItLjkzOCAzLjYyNS0uOTM4czIuMjUgMi4xMDYgNC4yMDMgMi4xMDZjMi4yODkgMCAyLjQ3Ny0yLjEwNiA0LjM4OS0yLjEwNnMyLjEzMiAxLjIyNCAzLjM4Ni44ODVjMS41MDctLjQwOC44MTQtMi41MzcgMy44ODctMi41MzcgMi41NCAwIDIuNjAzLTQuNjQ4IDIuNjAzLTQuNjQ4IDAtLjc2LS4wMTctMS45MzUtLjAxNy0xLjkzNXMtNS4yNjMgNC4xMzEtMTQuMjQ4IDQuMTMxeiIvPjxwYXRoIGZpbGw9IiNFQTU5NkUiIGQ9Ik0zMi42NzUgMTIuNzM3YzAgNC4yNTktNi41NyA3LjcxMi0xNC42NzUgNy43MTJTMy4zMjUgMTYuOTk2IDMuMzI1IDEyLjczNyA5Ljg5NSA1LjAyNSAxOCA1LjAyNWM4LjEwNCAwIDE0LjY3NSAzLjQ1MyAxNC42NzUgNy43MTJ6Ii8+PHBhdGggZmlsbD0iI0ZGRjhFOCIgZD0iTTI1LjY2NCAxMy43ODRjLS42MDUgMC0xLjA5NS0uNDktMS4wOTUtMS4wOTVWNS4wMjVjMC0uNjA1LjQ5LTEuMDk1IDEuMDk1LTEuMDk1czEuMDk1LjQ5IDEuMDk1IDEuMDk1djcuNjY0YzAgLjYwNS0uNDkgMS4wOTUtMS4wOTUgMS4wOTV6Ii8+PHBhdGggZmlsbD0iI0ZBQUEzNSIgZD0iTTI1LjY2NCA2LjY2N2MtMS4xNjIgMC0yLjA3Ni0uNTMyLTIuNDQ1LTEuNDIzLS4zMi0uNzczLS40NzktMi40NSAyLjA1OC00Ljk4Ni4yMTQtLjIxNC41Ni0uMjE0Ljc3NCAwIDIuNTM3IDIuNTM3IDIuMzc4IDQuMjEzIDIuMDU4IDQuOTg2LS4zNjkuODkxLTEuMjgzIDEuNDIzLTIuNDQ1IDEuNDIzeiIvPjxwYXRoIGZpbGw9IiNGRkY4RTgiIGQ9Ik0xOCAxNy4wNjhjLS42MDUgMC0xLjA5NS0uNDktMS4wOTUtMS4wOTVWOC4zMWMwLS42MDUuNDktMS4wOTUgMS4wOTUtMS4wOTVzMS4wOTUuNDkgMS4wOTUgMS4wOTV2Ny42NjRjMCAuNjA0LS40OSAxLjA5NC0xLjA5NSAxLjA5NHoiLz48cGF0aCBmaWxsPSIjRkFBQTM1IiBkPSJNMTggOS45NTJjLTEuMTYyIDAtMi4wNzYtLjUzMi0yLjQ0NS0xLjQyMy0uMzIxLS43NzMtLjQ3OS0yLjQ1IDIuMDU4LTQuOTg2LjIxNC0uMjE0LjU2LS4yMTQuNzc0IDAgMi41MzcgMi41MzcgMi4zNzggNC4yMTMgMi4wNTggNC45ODYtLjM2OS44OTEtMS4yODMgMS40MjMtMi40NDUgMS40MjN6Ii8+PHBhdGggZmlsbD0iI0ZGRjhFOCIgZD0iTTEwLjMzNiAxMy43ODRjLS42MDUgMC0xLjA5NS0uNDktMS4wOTUtMS4wOTVWNS4wMjVjMC0uNjA1LjQ5LTEuMDk1IDEuMDk1LTEuMDk1czEuMDk1LjQ5IDEuMDk1IDEuMDk1djcuNjY0YzAgLjYwNS0uNDkgMS4wOTUtMS4wOTUgMS4wOTV6Ii8+PHBhdGggZmlsbD0iI0ZBQUEzNSIgZD0iTTEwLjMzNiA2LjY2N2MtMS4xNjIgMC0yLjA3Ni0uNTMyLTIuNDQ1LTEuNDIzLS4zMjEtLjc3My0uNDc5LTIuNDUgMi4wNTgtNC45ODYuMjE0LS4yMTQuNTYtLjIxNC43NzQgMCAyLjUzNyAyLjUzNyAyLjM3OCA0LjIxMyAyLjA1OCA0Ljk4Ni0uMzY5Ljg5MS0xLjI4MyAxLjQyMy0yLjQ0NSAxLjQyM3oiLz48L3N2Zz4=";
-
-  // src/emojis/1f389.svg
-  var f389_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0REMkU0NCIgZD0iTTExLjYyNiA3LjQ4OGMtLjExMi4xMTItLjE5Ny4yNDctLjI2OC4zOTVsLS4wMDgtLjAwOEwuMTM0IDMzLjE0MWwuMDExLjAxMWMtLjIwOC40MDMuMTQgMS4yMjMuODUzIDEuOTM3LjcxMy43MTMgMS41MzMgMS4wNjEgMS45MzYuODUzbC4wMS4wMUwyOC4yMSAyNC43MzVsLS4wMDgtLjAwOWMuMTQ3LS4wNy4yODItLjE1NS4zOTUtLjI2OSAxLjU2Mi0xLjU2Mi0uOTcxLTYuNjI3LTUuNjU2LTExLjMxMy00LjY4Ny00LjY4Ni05Ljc1Mi03LjIxOC0xMS4zMTUtNS42NTZ6Ii8+PHBhdGggZmlsbD0iI0VBNTk2RSIgZD0iTTEzIDEyTC40MTYgMzIuNTA2bC0uMjgyLjYzNS4wMTEuMDExYy0uMjA4LjQwMy4xNCAxLjIyMy44NTMgMS45MzcuMjMyLjIzMi40NzMuNDA4LjcwOS41NTdMMTcgMTdsLTQtNXoiLz48cGF0aCBmaWxsPSIjQTAwNDFFIiBkPSJNMjMuMDEyIDEzLjA2NmM0LjY3IDQuNjcyIDcuMjYzIDkuNjUyIDUuNzg5IDExLjEyNC0xLjQ3MyAxLjQ3NC02LjQ1My0xLjExOC0xMS4xMjYtNS43ODgtNC42NzEtNC42NzItNy4yNjMtOS42NTQtNS43OS0xMS4xMjcgMS40NzQtMS40NzMgNi40NTQgMS4xMTkgMTEuMTI3IDUuNzkxeiIvPjxwYXRoIGZpbGw9IiNBQThERDgiIGQ9Ik0xOC41OSAxMy42MDljLS4xOTkuMTYxLS40NTkuMjQ1LS43MzQuMjE1LS44NjgtLjA5NC0xLjU5OC0uMzk2LTIuMTA5LS44NzMtLjU0MS0uNTA1LS44MDgtMS4xODMtLjczNS0xLjg2Mi4xMjgtMS4xOTIgMS4zMjQtMi4yODYgMy4zNjMtMi4wNjYuNzkzLjA4NSAxLjE0Ny0uMTcgMS4xNTktLjI5Mi4wMTQtLjEyMS0uMjc3LS40NDYtMS4wNy0uNTMyLS44NjgtLjA5NC0xLjU5OC0uMzk2LTIuMTEtLjg3My0uNTQxLS41MDUtLjgwOS0xLjE4My0uNzM1LTEuODYyLjEzLTEuMTkyIDEuMzI1LTIuMjg2IDMuMzYyLTIuMDY1LjU3OC4wNjIuODgzLS4wNTcgMS4wMTItLjEzNC4xMDMtLjA2My4xNDQtLjEyMy4xNDgtLjE1OC4wMTItLjEyMS0uMjc1LS40NDYtMS4wNy0uNTMyLS41NDktLjA2LS45NDctLjU1Mi0uODg2LTEuMTAyLjA1OS0uNTQ5LjU1LS45NDYgMS4xMDEtLjg4NiAyLjAzNy4yMTkgMi45NzMgMS41NDIgMi44NDQgMi43MzUtLjEzIDEuMTk0LTEuMzI1IDIuMjg2LTMuMzY0IDIuMDY3LS41NzgtLjA2My0uODguMDU3LTEuMDEuMTM0LS4xMDMuMDYyLS4xNDUuMTIzLS4xNDkuMTU3LS4wMTMuMTIyLjI3Ni40NDYgMS4wNzEuNTMyIDIuMDM3LjIyIDIuOTczIDEuNTQyIDIuODQ0IDIuNzM1LS4xMjkgMS4xOTItMS4zMjQgMi4yODYtMy4zNjIgMi4wNjUtLjU3OC0uMDYyLS44ODIuMDU4LTEuMDEyLjEzNC0uMTA0LjA2NC0uMTQ0LjEyNC0uMTQ4LjE1OC0uMDEzLjEyMS4yNzYuNDQ2IDEuMDcuNTMyLjU0OC4wNi45NDcuNTUzLjg4NiAxLjEwMi0uMDI4LjI3NC0uMTY3LjUxMS0uMzY2LjY3MXoiLz48cGF0aCBmaWxsPSIjNzdCMjU1IiBkPSJNMzAuNjYxIDIyLjg1N2MxLjk3My0uNTU3IDMuMzM0LjMyMyAzLjY1OCAxLjQ3OC4zMjQgMS4xNTQtLjM3OCAyLjYxNS0yLjM1IDMuMTctLjc3LjIxNi0xLjAwMS41ODQtLjk3LjcwMS4wMzQuMTE4LjQyNS4zMTIgMS4xOTMuMDk1IDEuOTcyLS41NTUgMy4zMzMuMzI1IDMuNjU3IDEuNDc5LjMyNiAxLjE1NS0uMzc4IDIuNjE0LTIuMzUxIDMuMTctLjc2OS4yMTYtMS4wMDEuNTg1LS45NjcuNzAyLjAzMy4xMTcuNDIzLjMxMSAxLjE5Mi4wOTUuNTMtLjE0OSAxLjA4NC4xNiAxLjIzMy42OTEuMTQ4LjUzMi0uMTYxIDEuMDg0LS42OTMgMS4yMzQtMS45NzEuNTU1LTMuMzMzLS4zMjMtMy42NTktMS40NzktLjMyNC0xLjE1NC4zNzktMi42MTMgMi4zNTMtMy4xNjkuNzctLjIxNyAxLjAwMS0uNTg0Ljk2Ny0uNzAyLS4wMzItLjExNy0uNDIyLS4zMTItMS4xOS0uMDk2LTEuOTc0LjU1Ni0zLjMzNC0uMzIyLTMuNjU5LTEuNDc5LS4zMjUtMS4xNTQuMzc4LTIuNjEzIDIuMzUxLTMuMTcuNzY4LS4yMTUuOTk5LS41ODUuOTY3LS43MDEtLjAzNC0uMTE4LS40MjMtLjMxMi0xLjE5Mi0uMDk2LS41MzIuMTUtMS4wODMtLjE2LTEuMjMzLS42OTEtLjE0OS0uNTMuMTYxLTEuMDgyLjY5My0xLjIzMnoiLz48cGF0aCBmaWxsPSIjQUE4REQ4IiBkPSJNMjMuMDAxIDIwLjE2Yy0uMjk0IDAtLjU4NC0uMTI5LS43ODItLjM3NS0uMzQ1LS40MzItLjI3NC0xLjA2MS4xNTYtMS40MDYuMjE4LS4xNzUgNS40MTgtNC4yNTkgMTIuNzY3LTMuMjA4LjU0Ny4wNzguOTI3LjU4NC44NDkgMS4xMzEtLjA3OC41NDYtLjU4LjkzLTEuMTMyLjg0OC02LjQ5My0uOTIyLTExLjE4NyAyLjc1NC0xMS4yMzMgMi43OTEtLjE4Ni4xNDgtLjQwNi4yMTktLjYyNS4yMTl6Ii8+PHBhdGggZmlsbD0iIzc3QjI1NSIgZD0iTTUuNzU0IDE2Yy0uMDk1IDAtLjE5Mi0uMDE0LS4yODgtLjA0Mi0uNTI5LS4xNTktLjgyOS0uNzE2LS42Ny0xLjI0NSAxLjEzMy0zLjc3MyAyLjE2LTkuNzk0Ljg5OC0xMS4zNjQtLjE0MS0uMTc4LS4zNTQtLjM1My0uODQyLS4zMTYtLjkzOC4wNzItLjg0OSAyLjA1MS0uODQ4IDIuMDcxLjA0Mi41NTEtLjM3MiAxLjAzMS0uOTIyIDEuMDcyLS41NTkuMDM0LTEuMDMxLS4zNzItMS4wNzItLjkyMy0uMTAzLTEuMzc5LjMyNi00LjAzNSAyLjY5Mi00LjIxNCAxLjA1Ni0uMDggMS45MzMuMjg3IDIuNTUyIDEuMDU3IDIuMzcxIDIuOTUxLS4wMzYgMTEuNTA2LS41NDIgMTMuMTkyLS4xMy40MzMtLjUyOC43MTItLjk1OC43MTJ6Ii8+PGNpcmNsZSBmaWxsPSIjNUM5MTNCIiBjeD0iMjUuNSIgY3k9IjkuNSIgcj0iMS41Ii8+PGNpcmNsZSBmaWxsPSIjOTI2NkNDIiBjeD0iMiIgY3k9IjE4IiByPSIyIi8+PGNpcmNsZSBmaWxsPSIjNUM5MTNCIiBjeD0iMzIuNSIgY3k9IjE5LjUiIHI9IjEuNSIvPjxjaXJjbGUgZmlsbD0iIzVDOTEzQiIgY3g9IjIzLjUiIGN5PSIzMS41IiByPSIxLjUiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSIyOCIgY3k9IjQiIHI9IjIiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSIzMi41IiBjeT0iOC41IiByPSIxLjUiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSIyOS41IiBjeT0iMTIuNSIgcj0iMS41Ii8+PGNpcmNsZSBmaWxsPSIjRkZDQzREIiBjeD0iNy41IiBjeT0iMjMuNSIgcj0iMS41Ii8+PC9zdmc+";
-
-  // src/emojis/1f525.svg
-  var f525_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0Y0OTAwQyIgZD0iTTM1IDE5YzAtMi4wNjItLjM2Ny00LjAzOS0xLjA0LTUuODY4LS40NiA1LjM4OS0zLjMzMyA4LjE1Ny02LjMzNSA2Ljg2OC0yLjgxMi0xLjIwOC0uOTE3LTUuOTE3LS43NzctOC4xNjQuMjM2LTMuODA5LS4wMTItOC4xNjktNi45MzEtMTEuNzk0IDIuODc1IDUuNS4zMzMgOC45MTctMi4zMzMgOS4xMjUtMi45NTguMjMxLTUuNjY3LTIuNTQyLTQuNjY3LTcuMDQyLTMuMjM4IDIuMzg2LTMuMzMyIDYuNDAyLTIuMzMzIDkgMS4wNDIgMi43MDgtLjA0MiA0Ljk1OC0yLjU4MyA1LjIwOC0yLjg0LjI4LTQuNDE4LTMuMDQxLTIuOTYzLTguMzMzQzIuNTIgMTAuOTY1IDEgMTQuODA1IDEgMTljMCA5LjM4OSA3LjYxMSAxNyAxNyAxN3MxNy03LjYxMSAxNy0xN3oiLz48cGF0aCBmaWxsPSIjRkZDQzREIiBkPSJNMjguMzk0IDIzLjk5OWMuMTQ4IDMuMDg0LTIuNTYxIDQuMjkzLTQuMDE5IDMuNzA5LTIuMTA2LS44NDMtMS41NDEtMi4yOTEtMi4wODMtNS4yOTFzLTIuNjI1LTUuMDgzLTUuNzA4LTZjMi4yNSA2LjMzMy0xLjI0NyA4LjY2Ny0zLjA4IDkuMDg0LTEuODcyLjQyNi0zLjc1My0uMDAxLTMuOTY4LTQuMDA3QzcuMzUyIDIzLjY2OCA2IDI2LjY3NiA2IDMwYzAgLjM2OC4wMjMuNzMuMDU1IDEuMDlDOS4xMjUgMzQuMTI0IDEzLjM0MiAzNiAxOCAzNnM4Ljg3NS0xLjg3NiAxMS45NDUtNC45MWMuMDMyLS4zNi4wNTUtLjcyMi4wNTUtMS4wOSAwLTIuMTg3LS41ODQtNC4yMzYtMS42MDYtNi4wMDF6Ii8+PC9zdmc+";
-
-  // src/emojis/1f602.svg
-  var f602_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0ZGQ0M0RCIgZD0iTTM2IDE4YzAgOS45NDEtOC4wNTkgMTgtMTggMTgtOS45NCAwLTE4LTguMDU5LTE4LTE4QzAgOC4wNiA4LjA2IDAgMTggMGM5Ljk0MSAwIDE4IDguMDYgMTggMTgiLz48cGF0aCBmaWxsPSIjNjY0NTAwIiBkPSJNMjguNDU3IDE3Ljc5N2MtLjA2LS4xMzUtMS40OTktMy4yOTctNC40NTctMy4yOTctMi45NTcgMC00LjM5NyAzLjE2Mi00LjQ1NyAzLjI5Ny0uMDkyLjIwNy0uMDMyLjQ0OS4xNDUuNTkxLjE3NS4xNDIuNDI2LjE0Ny42MS4wMTQuMDEyLS4wMDkgMS4yNjItLjkwMiAzLjcwMi0uOTAyIDIuNDI2IDAgMy42NzQuODgxIDMuNzAyLjkwMS4wODguMDY2LjE5NC4wOTkuMjk4LjA5OS4xMSAwIC4yMjEtLjAzNy4zMTItLjEwOS4xNzctLjE0Mi4yMzgtLjM4Ni4xNDUtLjU5NHptLTEyIDBjLS4wNi0uMTM1LTEuNDk5LTMuMjk3LTQuNDU3LTMuMjk3LTIuOTU3IDAtNC4zOTcgMy4xNjItNC40NTcgMy4yOTctLjA5Mi4yMDctLjAzMi40NDkuMTQ0LjU5MS4xNzYuMTQyLjQyNy4xNDcuNjEuMDE0LjAxMy0uMDA5IDEuMjYyLS45MDIgMy43MDMtLjkwMiAyLjQyNiAwIDMuNjc0Ljg4MSAzLjcwMi45MDEuMDg4LjA2Ni4xOTQuMDk5LjI5OC4wOTkuMTEgMCAuMjIxLS4wMzcuMzEyLS4xMDkuMTc4LS4xNDIuMjM3LS4zODYuMTQ1LS41OTR6TTMxIDE2Yy0uMzk2IDAtLjc3Mi0uMjM4LS45MjktLjYyOS0xLjc3OC00LjQ0NS02LjIyMy01LjM4MS02LjI2OC01LjM5MS0uNTQxLS4xMDgtLjg5My0uNjM1LS43ODQtMS4xNzcuMTA4LS41NDIuNjM1LS44OTEgMS4xNzctLjc4NC4yMjYuMDQ1IDUuNTU2IDEuMTY4IDcuNzMyIDYuNjA4LjIwNS41MTMtLjA0NSAxLjA5NS0uNTU4IDEuMy0uMTIuMDUtLjI0Ni4wNzMtLjM3LjA3M3pNNSAxNmMtLjEyNCAwLS4yNDktLjAyMy0uMzcxLS4wNzItLjUxMy0uMjA1LS43NjItLjc4Ny0uNTU3LTEuMyAyLjE3Ni01LjQ0IDcuNTA2LTYuNTYzIDcuNzMyLTYuNjA4LjU0My0uMTA2IDEuMDY4LjI0MyAxLjE3Ny43ODQuMTA4LjU0LS4yNDIgMS4wNjYtLjc4MSAxLjE3Ni0uMTg1LjAzOC00LjUwNi45OC02LjI3MSA1LjM5MS0uMTU3LjM5MS0uNTMzLjYyOS0uOTI5LjYyOXptMTMgNmMtMy42MjMgMC02LjAyNy0uNDIyLTktMS0uNjc5LS4xMzEtMiAwLTIgMiAwIDQgNC41OTUgOSAxMSA5IDYuNDA0IDAgMTEtNSAxMS05IDAtMi0xLjMyMS0yLjEzMi0yLTItMi45NzMuNTc4LTUuMzc3IDEtOSAxeiIvPjxwYXRoIGZpbGw9IiNGRkYiIGQ9Ik05IDIzczMgMSA5IDEgOS0xIDktMS0yIDQtOSA0LTktNC05LTR6Ii8+PHBhdGggZmlsbD0iIzVEQURFQyIgZD0iTTEwLjg0NyAyOC4yMjljLS42OCAyLjY3Ny0zLjQgNC4yOTUtNi4wNzcgMy42MTUtMi42NzYtLjY3OS00LjI5NS0zLjM5OS0zLjYxNi02LjA3Ni42NzktMi42NzcgNi4zMzctOC43MDggNy4zMDctOC40NjIuOTcuMjQ3IDMuMDY1IDguMjQ3IDIuMzg2IDEwLjkyM3ptMTQuMjg2IDBjLjY4IDIuNjc3IDMuNCA0LjI5NSA2LjA3NyAzLjYxNSAyLjY3Ny0uNjc5IDQuMjk2LTMuMzk5IDMuNjE2LTYuMDc2LS42OC0yLjY3Ny02LjMzOC04LjcwOC03LjMwOC04LjQ2Mi0uOTY4LjI0Ny0zLjA2NCA4LjI0Ny0yLjM4NSAxMC45MjN6Ii8+PC9zdmc+";
-
-  // src/emojis/1f605.svg
-  var f605_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0ZGQ0M0RCIgZD0iTTM2IDE4YzAgOS45NDEtOC4wNTkgMTgtMTggMTgtOS45NCAwLTE4LTguMDU5LTE4LTE4QzAgOC4wNiA4LjA2IDAgMTggMGM5Ljk0MSAwIDE4IDguMDYgMTggMTgiLz48cGF0aCBmaWxsPSIjNjY0NTAwIiBkPSJNMjguNDU3IDE3Ljc5N2MtLjA2LS4xMzUtMS40OTktMy4yOTctNC40NTctMy4yOTctMi45NTcgMC00LjM5NyAzLjE2Mi00LjQ1NyAzLjI5Ny0uMDkyLjIwNy0uMDMyLjQ0OS4xNDUuNTkxLjE3NS4xNDIuNDI2LjE0Ny42MS4wMTQuMDEyLS4wMDkgMS4yNjItLjkwMiAzLjcwMi0uOTAyIDIuNDI2IDAgMy42NzQuODgxIDMuNzAyLjkwMS4wODguMDY2LjE5NC4wOTkuMjk4LjA5OS4xMSAwIC4yMjEtLjAzNy4zMTItLjEwOS4xNzctLjE0Mi4yMzgtLjM4Ni4xNDUtLjU5NHptLTEyIDBjLS4wNi0uMTM1LTEuNDk5LTMuMjk3LTQuNDU3LTMuMjk3LTIuOTU3IDAtNC4zOTcgMy4xNjItNC40NTcgMy4yOTctLjA5Mi4yMDctLjAzMi40NDkuMTQ0LjU5MS4xNzYuMTQyLjQyNy4xNDcuNjEuMDE0LjAxMy0uMDA5IDEuMjYyLS45MDIgMy43MDMtLjkwMiAyLjQyNiAwIDMuNjc0Ljg4MSAzLjcwMi45MDEuMDg4LjA2Ni4xOTQuMDk5LjI5OC4wOTkuMTEgMCAuMjIxLS4wMzcuMzEyLS4xMDkuMTc4LS4xNDIuMjM3LS4zODYuMTQ1LS41OTR6TTE4IDIyYy0zLjYyMyAwLTYuMDI3LS40MjItOS0xLS42NzktLjEzMS0yIDAtMiAyIDAgNCA0LjU5NSA5IDExIDkgNi40MDQgMCAxMS01IDExLTkgMC0yLTEuMzIxLTIuMTMyLTItMi0yLjk3My41NzgtNS4zNzcgMS05IDF6Ii8+PHBhdGggZmlsbD0iI0ZGRiIgZD0iTTkgMjNzMyAxIDkgMSA5LTEgOS0xLTIgNC05IDQtOS00LTktNHoiLz48cGF0aCBmaWxsPSIjNURBREVDIiBkPSJNMzUgMTFjMCAyLjc2Mi0yLjIzOCA1LTUgNXMtNS0yLjIzOC01LTUgNC0xMCA1LTEwIDUgNy4yMzggNSAxMHoiLz48L3N2Zz4=";
-
-  // src/emojis/1f64c.svg
-  var f64c_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0ZGREM1RCIgZD0iTTMgMjZoOHYxMEgzem0yMiAwaDh2MTBoLTh6Ii8+PHBhdGggZmlsbD0iI0Y5Q0E1NSIgZD0iTTMzIDI4Ljcycy0zIDItOCAxdi01aDh2NHptLTMwIDBzMyAyIDggMXYtNUgzdjR6Ii8+PHBhdGggZmlsbD0iI0VGOTY0NSIgZD0iTTMuOTgzIDE4LjYwNGg4djhoLTh6bTIwLjAyMy0uNWg4djhoLTh6Ii8+PHBhdGggZmlsbD0iI0ZGREM1RCIgZD0iTS4zNzMgMTEuODM1Uy4zNzYgMTAuNjEgMS42IDEwLjYxM2MxLjIyNi4wMDQgMS4yMjIgMS4yMjkgMS4yMjIgMS4yMjlsLS4wMTkgNS42ODRjLjE5NS0uMDkuMzk5LS4xNzEuNjEzLS4yNDFsLjAyNS03Ljg4OXMuMDA0LTEuMjI1IDEuMjI3LTEuMjIxYzEuMjI0LjAwMyAxLjIyMSAxLjIyOSAxLjIyMSAxLjIyOWwtLjAyMSA3LjQyYy4xOTktLjAxOC40MDQtLjAzMi42MS0uMDQybC4wMjgtOC42MDJzLjAwMy0xLjIyNSAxLjIyOC0xLjIyYzEuMjI1LjAwNCAxLjIyIDEuMjI5IDEuMjIgMS4yMjlsLS4wMjggOC42Yy4yMS4wMTIuNDEyLjAzMy42MTQuMDUybC4wMjUtOC4wMzlzLjAwNC0xLjIyNSAxLjIyNy0xLjIyYzEuMjI0LjAwMyAxLjIxOSAxLjIyNyAxLjIxOSAxLjIyN2wtLjAyNCA4LjUwMS0uMDAzLjY4MXYuNjExYy0zLjY3NC0uMDA5LTYuMTMzIDMuMDQyLTYuMTQ0IDYuMTA0IDAgLjYxMi42MTIuNjE2LjYxMi42MTYuMDEtMy42NzggMi40NjctNi4xMTUgNi4xNDItNi4xMDRsMS44MDEtNC4xODhzLjM5NS0xLjE1OSAxLjU1Ni0uNzYyYzEuMTU4LjM5Mi43NjUgMS41NTMuNzY1IDEuNTUzbC0uODkzIDMuMTA1Yy0uMzU0IDEuMjM0LS42ODUgMi40NzYtLjg1OSAzLjc0NC0uNDk4IDMuNTg0LTMuNTgxIDYuMzQtNy4yOTkgNi4zM0MzLjYxIDI4Ljk4My4zMyAyNS42ODUuMzQzIDIxLjYzYy4wMDEtLjIxNC4wMTQtLjQxOC4wMzQtLjYxbC0uMDMyLS4wMDQuMDI4LTkuMTgxem0zNS4yNDQgMHMtLjAwMy0xLjIyNS0xLjIyNy0xLjIyMmMtMS4yMjYuMDA0LTEuMjIzIDEuMjI5LTEuMjIzIDEuMjI5bC4wMTkgNS42ODRjLS4xOTQtLjA5LS4zOTktLjE3MS0uNjEyLS4yNDFsLS4wMjUtNy44ODlzLS4wMDQtMS4yMjUtMS4yMjctMS4yMjFjLTEuMjI1LjAwMy0xLjIyMiAxLjIyOS0xLjIyMiAxLjIyOWwuMDIyIDcuNDJjLS4xOTgtLjAxOC0uNDAzLS4wMzItLjYxLS4wNDJsLS4wMjctOC42MDJzLS4wMDQtMS4yMjUtMS4yMjktMS4yMmMtMS4yMjUuMDA0LTEuMjIgMS4yMjktMS4yMiAxLjIyOWwuMDI4IDguNmMtLjIxLjAxMi0uNDEyLjAzMy0uNjE0LjA1MmwtLjAyNS04LjAzOXMtLjAwNS0xLjIyNS0xLjIyOC0xLjIyYy0xLjIyNC4wMDMtMS4yMTkgMS4yMjctMS4yMTkgMS4yMjdsLjAyNCA4LjUwMS4wMDMuNjgxdi42MTFjMy42NzQtLjAwOSA2LjEzMyAzLjA0MiA2LjE0NSA2LjEwNCAwIC42MTItLjYxMi42MTYtLjYxMi42MTYtLjAxMS0zLjY3OC0yLjQ2OC02LjExNS02LjE0Mi02LjEwNGwtMS44MDEtNC4xODhzLS4zOTQtMS4xNTktMS41NTYtLjc2MmMtMS4xNTcuMzkyLS43NjUgMS41NTMtLjc2NSAxLjU1M2wuODkzIDMuMTA1Yy4zNTQgMS4yMzQuNjg1IDIuNDc2Ljg1OSAzLjc0NC40OTggMy41ODQgMy41OCA2LjM0IDcuMjk5IDYuMzMgNC4wNTUtLjAxNyA3LjMzNi0zLjMxNSA3LjMyMi03LjM3LS4wMDEtLjIxNC0uMDE0LS40MTgtLjAzNC0uNjFsLjAzMi0uMDA0LS4wMjgtOS4xODF6Ii8+PHBhdGggZD0iTTIzLjU0MSA2LjQ1OGMtLjIxMyAwLS40MjktLjA2OC0uNjEtLjIwOC0uNDM4LS4zMzgtLjUxOC0uOTY2LS4xOC0xLjQwM0wyNS43My45OTJjLjMzNS0uNDM2Ljk2NS0uNTIgMS40MDItLjE4LjQzOC4zMzguNTE4Ljk2Ni4xOCAxLjQwM0wyNC4zMzMgNi4wN2MtLjE5Ni4yNTUtLjQ5Mi4zODgtLjc5Mi4zODh6bS0xMS4wMiAwYy0uMjk5IDAtLjU5NS0uMTM0LS43OTItLjM4OUw4Ljc1IDIuMjE1Yy0uMzM3LS40MzctLjI1Ni0xLjA2NS4xODEtMS40MDMuNDM3LS4zMzcgMS4wNjQtLjI1NyAxLjQwMy4xOGwyLjk3OSAzLjg1NWMuMzM3LjQzNy4yNTcgMS4wNjUtLjE4IDEuNDAzLS4xODMuMTQxLS4zOTguMjA4LS42MTIuMjA4ek0xOCA2Yy0uNTUyIDAtMS0uNDQ4LTEtMVYxYzAtLjU1Mi40NDgtMSAxLTEgLjU1MyAwIDEgLjQ0OCAxIDF2NGMwIC41NTItLjQ0NyAxLTEgMXoiIGZpbGw9IiM1REFERUMiLz48L3N2Zz4=";
-
-  // src/emojis/1f680.svg
-  var f680_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0EwMDQxRSIgZD0iTTEgMTdsOC03IDE2IDEgMSAxNi03IDhzLjAwMS01Ljk5OS02LTEyLTEyLTYtMTItNnoiLz48cGF0aCBmaWxsPSIjRkZBQzMzIiBkPSJNLjk3MyAzNXMtLjAzNi03Ljk3OSAyLjk4NS0xMVMxNSAyMS4xODcgMTUgMjEuMTg3IDE0Ljk5OSAyOSAxMS45OTkgMzJjLTMgMy0xMS4wMjYgMy0xMS4wMjYgM3oiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSI4Ljk5OSIgY3k9IjI3IiByPSI0Ii8+PHBhdGggZmlsbD0iIzU1QUNFRSIgZD0iTTM1Ljk5OSAwcy0xMCAwLTIyIDEwYy02IDUtNiAxNC00IDE2czExIDIgMTYtNGMxMC0xMiAxMC0yMiAxMC0yMnoiLz48cGF0aCBkPSJNMjYuOTk5IDVjLTEuNjIzIDAtMy4wMTMuOTcxLTMuNjQxIDIuMzYuNTAyLS4yMjcgMS4wNTUtLjM2IDEuNjQxLS4zNiAyLjIwOSAwIDQgMS43OTEgNCA0IDAgLjU4Ni0uMTMzIDEuMTM5LS4zNTkgMS42NCAxLjM4OS0uNjI3IDIuMzU5LTIuMDE3IDIuMzU5LTMuNjQgMC0yLjIwOS0xLjc5MS00LTQtNHoiLz48cGF0aCBmaWxsPSIjQTAwNDFFIiBkPSJNOCAyOHMwLTQgMS01IDEzLjAwMS0xMC45OTkgMTQtMTAtOS4wMDEgMTMtMTAuMDAxIDE0UzggMjggOCAyOHoiLz48L3N2Zz4=";
-
-  // src/App.tsx
-  var import_jsx_runtime27 = __toESM(require_jsx_runtime());
-  var EMOJI = {
-    "\u{1F382}": f382_default,
-    "\u{1F389}": f389_default,
-    "\u{1F525}": f525_default,
-    "\u{1F602}": f602_default,
-    "\u{1F605}": f605_default,
-    "\u{1F64C}": f64c_default,
-    "\u{1F680}": f680_default
+  An.prototype.toString = function() {
+    return this.fill + this.align + this.sign + this.symbol + (this.zero ? "0" : "") + (this.width === void 0 ? "" : Math.max(1, this.width | 0)) + (this.comma ? "," : "") + (this.precision === void 0 ? "" : "." + Math.max(0, this.precision | 0)) + (this.trim ? "~" : "") + this.type;
   };
-  function EmojiText({ text }) {
-    const parts = [];
-    let buf = "";
-    let key = 0;
-    for (const ch of text) {
-      if (EMOJI[ch]) {
-        if (buf) {
-          parts.push(/* @__PURE__ */ (0, import_jsx_runtime27.jsx)(import_react30.default.Fragment, { children: buf }, key++));
-          buf = "";
-        }
-        parts.push(/* @__PURE__ */ (0, import_jsx_runtime27.jsx)("img", { className: "bq-emoji", src: EMOJI[ch], alt: ch }, key++));
-      } else {
-        buf += ch;
-      }
+  function ya(e2) {
+    e: for (var t = e2.length, n = 1, r = -1, o; n < t; ++n) switch (e2[n]) {
+      case ".":
+        r = o = n;
+        break;
+      case "0":
+        r === 0 && (r = n), o = n;
+        break;
+      default:
+        if (!+e2[n]) break e;
+        r > 0 && (r = 0);
+        break;
     }
-    if (buf) parts.push(/* @__PURE__ */ (0, import_jsx_runtime27.jsx)(import_react30.default.Fragment, { children: buf }, key++));
-    return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(import_jsx_runtime27.Fragment, { children: parts });
+    return r > 0 ? e2.slice(0, r) + e2.slice(o + 1) : e2;
   }
-  var FRIENDS = [
-    { id: "fb_101", name: "Alex Dalley", initials: "AD", mutual: "14 mutual friends" },
-    { id: "fb_102", name: "Sarah Jenkins", initials: "SJ", mutual: "8 mutual friends" },
-    { id: "fb_103", name: "Omar Farooq", initials: "OF", mutual: "23 mutual friends" },
-    { id: "fb_104", name: "Liam Chen", initials: "LC", mutual: "5 mutual friends" }
-  ];
-  var TEMPLATES = {
-    casual: [
-      "Happy birthday {first}! Hope you have an awesome day ahead \u{1F389}",
-      "HBD {first}! Wishing you a great year full of wins \u{1F64C}",
-      "Happy birthday {first}! Have a fantastic one today \u{1F382}",
-      "Yo {first}, happy birthday! Hope your day is going great \u{1F525}"
-    ],
-    funny: [
-      "Happy birthday {first}! Officially one year closer to yelling at kids to get off your lawn \u{1F602}",
-      "HBD {first}! I remembered without Facebook telling me... mostly \u{1F605}\u{1F389}",
-      "Happy birthday {first}! May your battery stay at 100% and your bugs be zero \u{1F382}",
-      "Congrats on surviving another trip around the sun, {first}! \u{1F680}"
-    ],
-    formal: [
-      "Wishing you a very happy birthday, {first}! Best wishes for the year ahead.",
-      "Happy birthday, {first}! Wishing you continued success and good health.",
-      "Warmest birthday wishes to you, {first}. Have a wonderful celebration!",
-      "Happy birthday, {first}! Hope the year ahead brings great opportunities."
-    ]
-  };
-  var BOOT_LINES = [
-    "$ uvicorn main:app --host 127.0.0.1 --port 8000",
-    "INFO:     Started server process",
-    "INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)"
-  ];
-  var sleep = (ms2) => new Promise((resolve) => setTimeout(resolve, ms2));
-  function nowStamp() {
-    return (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8);
+  var zr;
+  function xa(e2, t) {
+    var n = Ue2(e2, t);
+    if (!n) return e2 + "";
+    var r = n[0], o = n[1], i = o - (zr = Math.max(-8, Math.min(8, Math.floor(o / 3))) * 3) + 1, a = r.length;
+    return i === a ? r : i > a ? r + new Array(i - a + 1).join("0") : i > 0 ? r.slice(0, i) + "." + r.slice(i) : "0." + new Array(1 - i).join("0") + Ue2(e2, Math.max(0, t + i - 1))[0];
   }
-  function Demo({ stackRef }) {
-    const [apiOk, setApiOk] = (0, import_react30.useState)(false);
-    const [scanned, setScanned] = (0, import_react30.useState)(false);
-    const [tone, setTone] = (0, import_react30.useState)("casual");
-    const [tasks, setTasks] = (0, import_react30.useState)([]);
-    const [running, setRunning] = (0, import_react30.useState)(false);
-    const [typed, setTyped] = (0, import_react30.useState)({});
-    const [posted, setPosted] = (0, import_react30.useState)({});
-    const [activeId, setActiveId] = (0, import_react30.useState)(null);
-    const [log, setLog] = (0, import_react30.useState)([]);
-    const runIdRef = (0, import_react30.useRef)(0);
-    const demoRef = (0, import_react30.useRef)(null);
-    const logRef = (0, import_react30.useRef)(null);
-    (0, import_react30.useEffect)(() => {
-      const t = setTimeout(() => setApiOk(true), 700);
-      return () => clearTimeout(t);
-    }, []);
-    (0, import_react30.useEffect)(() => {
-      const el2 = logRef.current;
-      if (el2) el2.scrollTop = el2.scrollHeight;
-    }, [log]);
-    const addLog = (line) => setLog((prev) => [...prev, `[${nowStamp()}] ${line}`]);
-    const doScan = () => {
-      if (running) return;
-      runIdRef.current++;
-      setPosted({});
-      setTyped({});
-      setActiveId(null);
-      setScanned(true);
-      setTasks(FRIENDS.map((f2) => ({ id: f2.id, name: f2.name, message: "", status: "queued", jitterMs: 0 })));
-    };
-    const doRun = async (runTone) => {
-      if (running) return;
-      const myRun = ++runIdRef.current;
-      const alive = () => runIdRef.current === myRun;
-      setRunning(true);
-      setPosted({});
-      setTyped({});
-      setActiveId(null);
-      const items = FRIENDS.map((f2, i) => ({
-        id: f2.id,
-        name: f2.name,
-        message: TEMPLATES[runTone][i % TEMPLATES[runTone].length].replace("{first}", f2.name.split(" ")[0])
-      }));
-      setTasks(items.map((it3) => ({ ...it3, status: "queued", jitterMs: 0 })));
-      addLog(`Generated ${items.length} unique wishes (tone=${runTone})`);
-      try {
-        await sleep(600);
-        if (!alive()) return;
-        for (const it3 of items) {
-          const jitter = Math.floor(1400 + Math.random() * 1800);
-          setTasks((ts2) => ts2.map((t) => t.id === it3.id ? { ...t, status: "pacing", jitterMs: jitter } : t));
-          await sleep(jitter);
-          if (!alive()) return;
-          setTasks((ts2) => ts2.map((t) => t.id === it3.id ? { ...t, status: "typing" } : t));
-          setActiveId(it3.id);
-          for (const ch of it3.message) {
-            setTyped((prev) => ({ ...prev, [it3.id]: (prev[it3.id] || "") + ch }));
-            await sleep(38);
-            if (!alive()) return;
-          }
-          await sleep(250);
-          if (!alive()) return;
-          setPosted((prev) => ({ ...prev, [it3.id]: it3.message }));
-          setTyped((prev) => ({ ...prev, [it3.id]: "" }));
-          setActiveId(null);
-          setTasks((ts2) => ts2.map((t) => t.id === it3.id ? { ...t, status: "sent" } : t));
-          addLog(`SENT -> ${it3.name} (jitter=${jitter}ms) | '${it3.message}'`);
-          await sleep(300);
-          if (!alive()) return;
-        }
-      } finally {
-        if (alive()) setRunning(false);
-      }
-    };
-    const autoDemo = async () => {
-      if (running) return;
-      const myRun = ++runIdRef.current;
-      await sleep(1200);
-      if (runIdRef.current !== myRun) return;
-      demoRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      await sleep(1200);
-      if (runIdRef.current !== myRun) return;
-      setPosted({});
-      setTyped({});
-      setActiveId(null);
-      setScanned(true);
-      setTasks(FRIENDS.map((f2) => ({ id: f2.id, name: f2.name, message: "", status: "queued", jitterMs: 0 })));
-      await sleep(2400);
-      if (runIdRef.current !== myRun) return;
-      await doRun("casual");
-      if (runIdRef.current > myRun + 1) return;
-      await sleep(3200);
-      setTone("funny");
-      await sleep(1600);
-      await doRun("funny");
-      await sleep(2600);
-      stackRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
-    (0, import_react30.useEffect)(() => {
-      if (typeof window !== "undefined" && window.location.hash.indexOf("autoplay") >= 0) {
-        const t = setTimeout(() => {
-          void autoDemo();
-        }, 800);
-        return () => clearTimeout(t);
-      }
-    }, []);
-    const statusLabel = (t) => {
-      switch (t.status) {
-        case "queued":
-          return "Queued";
-        case "pacing":
-          return `Jitter ${(t.jitterMs / 1e3).toFixed(1)}s`;
-        case "typing":
-          return "Typing...";
-        case "sent":
-          return "Sent \u2713";
-      }
-    };
-    const cardState = (id2) => {
-      if (activeId === id2) return "is-typing";
-      const t = tasks.find((x2) => x2.id === id2);
-      if (t && t.status === "sent") return "is-sent";
-      if (scanned) return "is-scanned";
-      return "";
-    };
-    return /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-wrap", ref: demoRef, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-grid", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock-topbar", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock-logo", children: [
-              "facebook ",
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { className: "bq-mock-crumb", children: "/ events / birthdays" })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-badge", children: "Safe DOM Sandbox (Dry-Run)" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-body", children: /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock-panel", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-h2", children: "Today's Birthdays" }),
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-sub", children: "Semantic ARIA structure mirroring Facebook's birthday timeline cards." }),
-            FRIENDS.map((f2) => /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: `bq-card ${cardState(f2.id)}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-card-row", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-avatar", children: f2.initials }),
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-name", children: f2.name }),
-                  /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-meta", children: [
-                    f2.mutual,
-                    " \u2022 Turning today"
-                  ] })
-                ] })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-input-row", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: `bq-textbox ${activeId === f2.id ? "bq-caret" : ""}`, children: typed[f2.id] ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: typed[f2.id] }) : /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("span", { className: "bq-ph", children: [
-                  "Write on ",
-                  f2.name,
-                  "'s timeline..."
-                ] }) }),
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-post-btn", tabIndex: -1, children: "Post" })
-              ] }),
-              posted[f2.id] && /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-posted", children: [
-                '\u2713 Posted to timeline: "',
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: posted[f2.id] }),
-                '"'
-              ] })
-            ] }, f2.id))
-          ] }) })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-popup", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-header", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-title", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("img", { className: "bq-emoji", src: f382_default, alt: "\u{1F382}" }),
-              " Smart Birthday Queue"
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: `bq-pill ${apiOk ? "bq-pill-ok" : ""}`, children: apiOk ? "FastAPI: Online" : "API: Checking..." })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-controls", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-btn-scan", onClick: doScan, disabled: running, children: "1. Scan DOM" }),
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("select", { className: "bq-tone", value: tone, onChange: (e2) => setTone(e2.target.value), disabled: running, "aria-label": "Tone", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("option", { value: "casual", children: "Casual" }),
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("option", { value: "funny", children: "Funny" }),
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("option", { value: "formal", children: "Formal" })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-btn-run", onClick: () => {
-              void doRun(tone);
-            }, disabled: !scanned || running, children: "2. Run Safe Queue" })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-list", children: [
-            tasks.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-empty", children: [
-              "Open the Birthday page and click ",
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("b", { children: "Scan DOM" }),
-              " to detect friends safely."
-            ] }),
-            tasks.map((t) => /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-task", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-task-top", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { children: t.name }),
-                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { className: `bq-status bq-st-${t.status}`, children: statusLabel(t) })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-task-msg", children: t.message ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: t.message }) : "Ready for FastAPI batch generation" })
-            ] }, t.id))
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-console", ref: logRef, children: [
-          BOOT_LINES.map((l2) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-logline bq-logdim", children: l2 }, l2)),
-          log.map((l2, i) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-logline", children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: l2 }) }, i)),
-          log.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-logline bq-logdim", children: "waiting for the queue to start..." })
-        ] })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-auto-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-auto", onClick: () => {
-          void autoDemo();
-        }, disabled: running, children: running ? "Demo running\u2026" : "Auto-run the full demo" }),
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { className: "bq-auto-hint", children: "Scans, then posts all four wishes in Casual, then again in Funny." })
-      ] })
-    ] });
+  function qr(e2, t) {
+    var n = Ue2(e2, t);
+    if (!n) return e2 + "";
+    var r = n[0], o = n[1];
+    return o < 0 ? "0." + new Array(-o).join("0") + r : r.length > o + 1 ? r.slice(0, o + 1) + "." + r.slice(o + 1) : r + new Array(o - r.length + 2).join("0");
   }
-  function App() {
-    const stackRef = (0, import_react30.useRef)(null);
-    return /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(cu, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(
-        Fo,
-        {
-          title: "Smart Birthday Queue, live",
-          fact: "Safe in-page sandbox",
-          factKnown: true,
-          intro: "Nour's proof-of-concept pairs a Chrome extension with a FastAPI backend that writes a personal birthday wish for each friend, then posts them at a human pace. This page replays a real run in your browser: press Scan DOM, pick a tone, then Run Safe Queue."
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(Vo, { label: "Try it", heading: true, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Go, { title: "A safe replay", tone: "note", children: "The Facebook page, the extension popup and the API below are all simulated inside this page for the demo. No account is involved and nothing is posted anywhere." }),
-        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Demo, { stackRef })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Vo, { label: "What a run does", heading: true, children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { ref: stackRef, children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Yo, { items: [
-        "Scan DOM. The extension finds birthday cards by ARIA role and data attribute, not by CSS class, so a redesign does not break it.",
-        "Generate. The FastAPI backend writes a different wish for every friend in the chosen tone.",
-        "Pace. Each post waits a random 1.4 to 3.2 seconds, like a person, not a bot.",
-        "Type. The content script types each wish character by character and clicks Post.",
-        "Log. The backend records every delivery with its jitter, so the whole run stays auditable."
-      ] }) }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Vo, { label: "Under the hood", heading: true, children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(et2, { items: [
-        { label: "Extension", value: "Chrome MV3, TypeScript strict: popup, content script, service worker" },
-        { label: "Backend", value: "Python FastAPI + Pydantic: /generate-batch and /log-delivery" },
-        { label: "Safety", value: "Dry-run sandbox page, human-paced jitter, no calls to real Facebook" },
-        { label: "Setup", value: "One build script writes the project, installs deps, compiles TS and starts the server" }
-      ] }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Jo, { children: "Built by Nour Aldin as an interview proof-of-concept, Nov 2026. The real version runs locally against this same mock page; this replay sends nothing anywhere." })
-    ] });
+  var Wr = { "%": (e2, t) => (e2 * 100).toFixed(t), b: (e2) => Math.round(e2).toString(2), c: (e2) => e2 + "", d: ga, e: (e2, t) => e2.toExponential(t), f: (e2, t) => e2.toFixed(t), g: (e2, t) => e2.toPrecision(t), o: (e2) => Math.round(e2).toString(8), p: (e2, t) => qr(e2 * 100, t), r: qr, s: xa, X: (e2) => Math.round(e2).toString(16).toUpperCase(), x: (e2) => Math.round(e2).toString(16) };
+  function Ur(e2) {
+    return e2;
   }
-
-  // src/main.tsx
-  var import_jsx_runtime28 = __toESM(require_jsx_runtime());
-  (0, import_client.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, import_jsx_runtime28.jsx)(FileRouter, { children: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(App, {}) }));
-})();
-/*! Bundled license information:
-
-classnames/index.js:
-  (*!
-  	Copyright (c) 2018 Jed Watson.
-  	Licensed under the MIT License (MIT), see
-  	http://jedwatson.github.io/classnames
-  *)
-*/
-/*! Bundled license information:
-
-react/cjs/react.production.min.js:
-  (**
-   * @license React
-   * react.production.min.js
-   *
-   * Copyright (c) Facebook, Inc. and its affiliates.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE file in the root directory of this source tree.
-   *)
-
-scheduler/cjs/scheduler.production.min.js:
-  (**
-   * @license React
-   * scheduler.production.min.js
-   *
-   * Copyright (c) Facebook, Inc. and its affiliates.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE file in the root directory of this source tree.
-   *)
-
-react-dom/cjs/react-dom.production.min.js:
-  (**
-   * @license React
-   * react-dom.production.min.js
-   *
-   * Copyright (c) Facebook, Inc. and its affiliates.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE file in the root directory of this source tree.
-   *)
-
-react/cjs/react-jsx-runtime.production.min.js:
-  (**
-   * @license React
-   * react-jsx-runtime.production.min.js
-   *
-   * Copyright (c) Facebook, Inc. and its affiliates.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE file in the root directory of this source tree.
-   *)
-
-react-router/dist/development/chunk-BV7QT456.mjs:
-react-router/dist/development/index.mjs:
-  (**
-   * react-router v7.18.3
-   *
-   * Copyright (c) Remix Software Inc.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE.md file in the root directory of this source tree.
-   *
-   * @license MIT
-   *)
-*/
+  var wa = Array.prototype.map;
+  var ka = ["y", "z", "a", "f", "p", "n", "\xB5", "m", "", "k", "M", "G", "T", "P", "E", "

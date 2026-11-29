@@ -1,0 +1,2769 @@
+gs ? (
+      // If two routes are siblings, we should try to match the earlier sibling
+      // first. This allows people to have fine-grained control over the matching
+      // behavior by simply putting routes with identical paths in the order they
+      // want them tried.
+      a[a.length - 1] - b[b.length - 1]
+    ) : (
+      // Otherwise, it doesn't really make sense to rank non-siblings by index,
+      // so they sort equally.
+      0
+    );
+  }
+  function matchRouteBranch(branch, pathname, allowPartial = false) {
+    let { routesMeta } = branch;
+    let matchedParams = {};
+    let matchedPathname = "/";
+    let matches = [];
+    for (let i = 0; i < routesMeta.length; ++i) {
+      let meta = routesMeta[i];
+      let end = i === routesMeta.length - 1;
+      let remainingPathname = matchedPathname === "/" ? pathname : pathname.slice(matchedPathname.length) || "/";
+      let pattern = {
+        path: meta.relativePath,
+        caseSensitive: meta.caseSensitive,
+        end
+      };
+      let match = (
+        // Use precomputed matcher if it exists
+        meta.matcher && meta.compiledParams ? matchPathImpl(
+          pattern,
+          remainingPathname,
+          meta.matcher,
+          meta.compiledParams
+        ) : matchPath(pattern, remainingPathname)
+      );
+      let route = meta.route;
+      if (!match && end && allowPartial && !routesMeta[routesMeta.length - 1].route.index) {
+        match = matchPath(
+          {
+            path: meta.relativePath,
+            caseSensitive: meta.caseSensitive,
+            end: false
+          },
+          remainingPathname
+        );
+      }
+      if (!match) {
+        return null;
+      }
+      Object.assign(matchedParams, match.params);
+      matches.push({
+        // TODO: Can this as be avoided?
+        params: matchedParams,
+        pathname: joinPaths([matchedPathname, match.pathname]),
+        pathnameBase: normalizePathname(
+          joinPaths([matchedPathname, match.pathnameBase])
+        ),
+        route
+      });
+      if (match.pathnameBase !== "/") {
+        matchedPathname = joinPaths([matchedPathname, match.pathnameBase]);
+      }
+    }
+    return matches;
+  }
+  function matchPath(pattern, pathname) {
+    if (typeof pattern === "string") {
+      pattern = { path: pattern, caseSensitive: false, end: true };
+    }
+    let [matcher, compiledParams] = compilePath(
+      pattern.path,
+      pattern.caseSensitive,
+      pattern.end
+    );
+    return matchPathImpl(pattern, pathname, matcher, compiledParams);
+  }
+  function matchPathImpl(pattern, pathname, matcher, compiledParams) {
+    let match = pathname.match(matcher);
+    if (!match) return null;
+    let matchedPathname = match[0];
+    let pathnameBase = removeTrailingSlash(matchedPathname, 1);
+    let captureGroups = match.slice(1);
+    let params = compiledParams.reduce(
+      (memo2, { paramName, isOptional }, index) => {
+        if (paramName === "*") {
+          let splatValue = captureGroups[index] || "";
+          pathnameBase = removeTrailingSlash(
+            matchedPathname.slice(0, matchedPathname.length - splatValue.length),
+            1
+          );
+        }
+        const value = captureGroups[index];
+        if (isOptional && !value) {
+          memo2[paramName] = void 0;
+        } else {
+          memo2[paramName] = (value || "").replace(/%2F/g, "/");
+        }
+        return memo2;
+      },
+      {}
+    );
+    return {
+      params,
+      pathname: matchedPathname,
+      pathnameBase,
+      pattern
+    };
+  }
+  function compilePath(path, caseSensitive = false, end = true) {
+    warning(
+      path === "*" || !path.endsWith("*") || path.endsWith("/*"),
+      `Route path "${path}" will be treated as if it were "${path.replace(/\*$/, "/*")}" because the \`*\` character must always follow a \`/\` in the pattern. To get rid of this warning, please change the route path to "${path.replace(/\*$/, "/*")}".`
+    );
+    let params = [];
+    let regexpSource = "^" + path.replace(/\/*\*?$/, "").replace(/^\/*/, "/").replace(/[\\.*+^${}|()[\]]/g, "\\$&").replace(
+      /\/:([\w-]+)(\?)?/g,
+      (match, paramName, isOptional, index, str) => {
+        params.push({ paramName, isOptional: isOptional != null });
+        if (isOptional) {
+          let nextChar = str.charAt(index + match.length);
+          if (nextChar && nextChar !== "/") {
+            return "/([^\\/]*)";
+          }
+          return "(?:/([^\\/]*))?";
+        }
+        return "/([^\\/]+)";
+      }
+    ).replace(/\/([\w-]+)\?(\/|$)/g, "(/$1)?$2");
+    if (path.endsWith("*")) {
+      params.push({ paramName: "*" });
+      regexpSource += path === "*" || path === "/*" ? "(.*)$" : "(?:\\/(.+)|\\/*)$";
+    } else if (end) {
+      regexpSource += "\\/*$";
+    } else if (path !== "" && path !== "/") {
+      regexpSource += "(?:(?=\\/|$))";
+    } else {
+    }
+    let matcher = new RegExp(regexpSource, caseSensitive ? void 0 : "i");
+    return [matcher, params];
+  }
+  function decodePath(value) {
+    try {
+      return value.split("/").map((v) => decodeURIComponent(v).replace(/\//g, "%2F")).join("/");
+    } catch (error) {
+      warning(
+        false,
+        `The URL path "${value}" could not be decoded because it is a malformed URL segment. This is probably due to a bad percent encoding (${error}).`
+      );
+      return value;
+    }
+  }
+  function stripBasename(pathname, basename) {
+    if (basename === "/") return pathname;
+    if (!pathname.toLowerCase().startsWith(basename.toLowerCase())) {
+      return null;
+    }
+    let startIndex = basename.endsWith("/") ? basename.length - 1 : basename.length;
+    let nextChar = pathname.charAt(startIndex);
+    if (nextChar && nextChar !== "/") {
+      return null;
+    }
+    return pathname.slice(startIndex) || "/";
+  }
+  function resolvePath(to, fromPathname = "/") {
+    let {
+      pathname: toPathname,
+      search = "",
+      hash = ""
+    } = typeof to === "string" ? parsePath(to) : to;
+    let pathname;
+    if (toPathname) {
+      toPathname = removeDoubleSlashes(toPathname);
+      if (toPathname.startsWith("/") || toPathname.startsWith("\\")) {
+        pathname = resolvePathname(toPathname.substring(1), "/");
+      } else {
+        pathname = resolvePathname(toPathname, fromPathname);
+      }
+    } else {
+      pathname = fromPathname;
+    }
+    return {
+      pathname,
+      search: normalizeSearch(search),
+      hash: normalizeHash(hash)
+    };
+  }
+  function resolvePathname(relativePath, fromPathname) {
+    let segments = removeTrailingSlash(fromPathname).split("/");
+    let relativeSegments = relativePath.split("/");
+    relativeSegments.forEach((segment) => {
+      if (segment === "..") {
+        if (segments.length > 1) segments.pop();
+      } else if (segment !== ".") {
+        segments.push(segment);
+      }
+    });
+    return segments.length > 1 ? segments.join("/") : "/";
+  }
+  function getInvalidPathError(char, field, dest, path) {
+    return `Cannot include a '${char}' character in a manually specified \`to.${field}\` field [${JSON.stringify(
+      path
+    )}].  Please separate it out to the \`to.${dest}\` field. Alternatively you may provide the full path as a string in <Link to="..."> and the router will parse it for you.`;
+  }
+  function getPathContributingMatches(matches) {
+    return matches.filter(
+      (match, index) => index === 0 || match.route.path && match.route.path.length > 0
+    );
+  }
+  function getResolveToMatches(matches) {
+    let pathMatches = getPathContributingMatches(matches);
+    return pathMatches.map(
+      (match, idx) => idx === pathMatches.length - 1 ? match.pathname : match.pathnameBase
+    );
+  }
+  function resolveTo(toArg, routePathnames, locationPathname, isPathRelative = false) {
+    let to;
+    if (typeof toArg === "string") {
+      to = parsePath(toArg);
+    } else {
+      to = { ...toArg };
+      invariant(
+        !to.pathname || !to.pathname.includes("?"),
+        getInvalidPathError("?", "pathname", "search", to)
+      );
+      invariant(
+        !to.pathname || !to.pathname.includes("#"),
+        getInvalidPathError("#", "pathname", "hash", to)
+      );
+      invariant(
+        !to.search || !to.search.includes("#"),
+        getInvalidPathError("#", "search", "hash", to)
+      );
+    }
+    let isEmptyPath = toArg === "" || to.pathname === "";
+    let toPathname = isEmptyPath ? "/" : to.pathname;
+    let from;
+    if (toPathname == null) {
+      from = locationPathname;
+    } else {
+      let routePathnameIndex = routePathnames.length - 1;
+      if (!isPathRelative && toPathname.startsWith("..")) {
+        let toSegments = toPathname.split("/");
+        while (toSegments[0] === "..") {
+          toSegments.shift();
+          routePathnameIndex -= 1;
+        }
+        to.pathname = toSegments.join("/");
+      }
+      from = routePathnameIndex >= 0 ? routePathnames[routePathnameIndex] : "/";
+    }
+    let path = resolvePath(to, from);
+    let hasExplicitTrailingSlash = toPathname && toPathname !== "/" && toPathname.endsWith("/");
+    let hasCurrentTrailingSlash = (isEmptyPath || toPathname === ".") && locationPathname.endsWith("/");
+    if (!path.pathname.endsWith("/") && (hasExplicitTrailingSlash || hasCurrentTrailingSlash)) {
+      path.pathname += "/";
+    }
+    return path;
+  }
+  var removeDoubleSlashes = (path) => path.replace(/[\\/]{2,}/g, "/");
+  var joinPaths = (paths) => removeDoubleSlashes(paths.join("/"));
+  function removeTrailingSlash(path, minLength = 0) {
+    let end = path.length;
+    while (end > minLength && path.charCodeAt(end - 1) === 47) {
+      end--;
+    }
+    return end === path.length ? path : path.slice(0, end);
+  }
+  var normalizePathname = (pathname) => removeTrailingSlash(pathname).replace(/^\/*/, "/");
+  var normalizeSearch = (search) => !search || search === "?" ? "" : search.startsWith("?") ? search : "?" + search;
+  var normalizeHash = (hash) => !hash || hash === "#" ? "" : hash.startsWith("#") ? hash : "#" + hash;
+  var ErrorResponseImpl = class {
+    constructor(status, statusText, data2, internal = false) {
+      this.status = status;
+      this.statusText = statusText || "";
+      this.internal = internal;
+      if (data2 instanceof Error) {
+        this.data = data2.toString();
+        this.error = data2;
+      } else {
+        this.data = data2;
+      }
+    }
+  };
+  function isRouteErrorResponse(error) {
+    return error != null && typeof error.status === "number" && typeof error.statusText === "string" && typeof error.internal === "boolean" && "data" in error;
+  }
+  function getRoutePattern(matches) {
+    let parts = matches.map((m) => m.route.path).filter(Boolean);
+    return joinPaths(parts) || "/";
+  }
+  var isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
+  function parseToInfo(_to, basename) {
+    let to = _to;
+    if (typeof to !== "string" || !ABSOLUTE_URL_REGEX.test(to)) {
+      return {
+        absoluteURL: void 0,
+        isExternal: false,
+        to
+      };
+    }
+    let absoluteURL = to;
+    let isExternal = false;
+    if (isBrowser) {
+      try {
+        let currentUrl = new URL(window.location.href);
+        let targetUrl = PROTOCOL_RELATIVE_URL_REGEX.test(to) ? new URL(normalizeProtocolRelativeUrl(to, currentUrl.protocol)) : new URL(to);
+        let path = stripBasename(targetUrl.pathname, basename);
+        if (targetUrl.origin === currentUrl.origin && path != null) {
+          to = path + targetUrl.search + targetUrl.hash;
+        } else {
+          isExternal = true;
+        }
+      } catch (e2) {
+        warning(
+          false,
+          `<Link to="${to}"> contains an invalid URL which will probably break when clicked - please update to a valid URL path.`
+        );
+      }
+    }
+    return {
+      absoluteURL,
+      isExternal,
+      to
+    };
+  }
+  var objectProtoNames = Object.getOwnPropertyNames(Object.prototype).sort().join("\0");
+  var DEFAULT_NAVIGATION_URL = new URL("http://localhost");
+  function getNavigatorCurrentUrl(navigator2) {
+    if (navigator2.createURL) {
+      return navigator2.createURL("/");
+    }
+    try {
+      return new URL(navigator2.createHref("/"), DEFAULT_NAVIGATION_URL);
+    } catch {
+      return DEFAULT_NAVIGATION_URL;
+    }
+  }
+  function isSameOrigin(a, b) {
+    return a.origin === b.origin && (a.origin !== "null" || a.protocol === b.protocol && a.host === b.host);
+  }
+  function isExplicitUrl(destination, target) {
+    if (destination.startsWith("//")) {
+      return true;
+    }
+    let protocol = target.protocol.toLowerCase();
+    if (!destination.toLowerCase().startsWith(protocol)) {
+      return false;
+    }
+    return target.host === "" || destination.slice(protocol.length).startsWith("//");
+  }
+  function validateNavigationTarget(original, resolved, currentUrl, externalPolicy) {
+    let originalUrl = null;
+    try {
+      originalUrl = original == null ? null : new URL(original, currentUrl);
+    } catch {
+    }
+    let resolvedUrl = new URL(resolved, currentUrl);
+    let originalIsExternal = originalUrl != null && !isSameOrigin(originalUrl, currentUrl);
+    let resolvedIsExternal = !isSameOrigin(resolvedUrl, currentUrl);
+    if (externalPolicy === "reject") {
+      if (originalIsExternal || resolvedIsExternal) {
+        throw new Error("External navigation is not allowed");
+      }
+    } else if (resolvedIsExternal) {
+      if (originalUrl == null || !isExplicitUrl(original, originalUrl) || !isSameOrigin(originalUrl, resolvedUrl)) {
+        throw new Error("External navigation is not allowed");
+      }
+    }
+  }
+  var validMutationMethodsArr = [
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+  ];
+  var validMutationMethods = new Set(
+    validMutationMethodsArr
+  );
+  var validRequestMethodsArr = [
+    "GET",
+    ...validMutationMethodsArr
+  ];
+  var validRequestMethods = new Set(validRequestMethodsArr);
+  var _routes;
+  var _branches;
+  var _hmrRoutes;
+  var _hmrBranches;
+  _routes = /* @__PURE__ */ new WeakMap();
+  _branches = /* @__PURE__ */ new WeakMap();
+  _hmrRoutes = /* @__PURE__ */ new WeakMap();
+  _hmrBranches = /* @__PURE__ */ new WeakMap();
+  var invalidProtocols = [
+    "about:",
+    "blob:",
+    "chrome:",
+    "chrome-untrusted:",
+    "content:",
+    "data:",
+    "devtools:",
+    "file:",
+    "filesystem:",
+    // eslint-disable-next-line no-script-url
+    "javascript:"
+  ];
+  function hasInvalidProtocol(location) {
+    try {
+      return invalidProtocols.includes(new URL(location).protocol);
+    } catch {
+      return false;
+    }
+  }
+  var DataRouterContext = React.createContext(null);
+  DataRouterContext.displayName = "DataRouter";
+  var DataRouterStateContext = React.createContext(null);
+  DataRouterStateContext.displayName = "DataRouterState";
+  var RSCRouterContext = React.createContext(false);
+  function useIsRSCRouterContext() {
+    return React.useContext(RSCRouterContext);
+  }
+  var ViewTransitionContext = React.createContext({
+    isTransitioning: false
+  });
+  ViewTransitionContext.displayName = "ViewTransition";
+  var FetchersContext = React.createContext(
+    /* @__PURE__ */ new Map()
+  );
+  FetchersContext.displayName = "Fetchers";
+  var AwaitContext = React.createContext(null);
+  AwaitContext.displayName = "Await";
+  var NavigationContext = React.createContext(
+    null
+  );
+  NavigationContext.displayName = "Navigation";
+  var LocationContext = React.createContext(
+    null
+  );
+  LocationContext.displayName = "Location";
+  var RouteContext = React.createContext({
+    outlet: null,
+    matches: [],
+    isDataRoute: false
+  });
+  RouteContext.displayName = "Route";
+  var RouteErrorContext = React.createContext(null);
+  RouteErrorContext.displayName = "RouteError";
+  var ENABLE_DEV_WARNINGS = true;
+  var ERROR_DIGEST_BASE = "REACT_ROUTER_ERROR";
+  var ERROR_DIGEST_REDIRECT = "REDIRECT";
+  var ERROR_DIGEST_ROUTE_ERROR_RESPONSE = "ROUTE_ERROR_RESPONSE";
+  function decodeRedirectErrorDigest(digest) {
+    if (digest.startsWith(`${ERROR_DIGEST_BASE}:${ERROR_DIGEST_REDIRECT}:{`)) {
+      try {
+        let parsed = JSON.parse(digest.slice(28));
+        if (typeof parsed === "object" && parsed && typeof parsed.status === "number" && typeof parsed.statusText === "string" && typeof parsed.location === "string" && typeof parsed.reloadDocument === "boolean" && typeof parsed.replace === "boolean") {
+          return parsed;
+        }
+      } catch {
+      }
+    }
+  }
+  function decodeRouteErrorResponseDigest(digest) {
+    if (digest.startsWith(
+      `${ERROR_DIGEST_BASE}:${ERROR_DIGEST_ROUTE_ERROR_RESPONSE}:{`
+    )) {
+      try {
+        let parsed = JSON.parse(digest.slice(40));
+        if (typeof parsed === "object" && parsed && typeof parsed.status === "number" && typeof parsed.statusText === "string") {
+          return new ErrorResponseImpl(
+            parsed.status,
+            parsed.statusText,
+            parsed.data
+          );
+        }
+      } catch {
+      }
+    }
+  }
+  function useHref(to, { relative } = {}) {
+    invariant(
+      useInRouterContext(),
+      // TODO: This error is probably because they somehow have 2 versions of the
+      // router loaded. We can help them understand how to avoid that.
+      `useHref() may be used only in the context of a <Router> component.`
+    );
+    let { basename, navigator: navigator2 } = React2.useContext(NavigationContext);
+    let { hash, pathname, search } = useResolvedPath(to, { relative });
+    let joinedPathname = pathname;
+    if (basename !== "/") {
+      joinedPathname = pathname === "/" ? basename : joinPaths([basename, pathname]);
+    }
+    return navigator2.createHref({ pathname: joinedPathname, search, hash });
+  }
+  function useInRouterContext() {
+    return React2.useContext(LocationContext) != null;
+  }
+  function useLocation() {
+    invariant(
+      useInRouterContext(),
+      // TODO: This error is probably because they somehow have 2 versions of the
+      // router loaded. We can help them understand how to avoid that.
+      `useLocation() may be used only in the context of a <Router> component.`
+    );
+    return React2.useContext(LocationContext).location;
+  }
+  var navigateEffectWarning = `You should call navigate() in a React.useEffect(), not when your component is first rendered.`;
+  function useIsomorphicLayoutEffect(cb) {
+    let isStatic = React2.useContext(NavigationContext).static;
+    if (!isStatic) {
+      React2.useLayoutEffect(cb);
+    }
+  }
+  function useNavigate() {
+    let { isDataRoute } = React2.useContext(RouteContext);
+    return isDataRoute ? useNavigateStable() : useNavigateUnstable();
+  }
+  function useNavigateUnstable() {
+    invariant(
+      useInRouterContext(),
+      // TODO: This error is probably because they somehow have 2 versions of the
+      // router loaded. We can help them understand how to avoid that.
+      `useNavigate() may be used only in the context of a <Router> component.`
+    );
+    let dataRouterContext = React2.useContext(DataRouterContext);
+    let { basename, navigator: navigator2 } = React2.useContext(NavigationContext);
+    let { matches } = React2.useContext(RouteContext);
+    let { pathname: locationPathname } = useLocation();
+    let routePathnamesJson = JSON.stringify(getResolveToMatches(matches));
+    let activeRef = React2.useRef(false);
+    useIsomorphicLayoutEffect(() => {
+      activeRef.current = true;
+    });
+    let navigate = React2.useCallback(
+      (to, options = {}) => {
+        warning(activeRef.current, navigateEffectWarning);
+        if (!activeRef.current) return;
+        if (typeof to === "number") {
+          navigator2.go(to);
+          return;
+        }
+        let path = resolveTo(
+          to,
+          JSON.parse(routePathnamesJson),
+          locationPathname,
+          options.relative === "path"
+        );
+        if (dataRouterContext == null && basename !== "/") {
+          path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
+        }
+        validateNavigationTarget(
+          typeof to === "string" ? to : createPath(to),
+          navigator2.createHref(path),
+          getNavigatorCurrentUrl(navigator2),
+          "reject"
+        );
+        (!!options.replace ? navigator2.replace : navigator2.push)(
+          path,
+          options.state,
+          options
+        );
+      },
+      [
+        basename,
+        navigator2,
+        routePathnamesJson,
+        locationPathname,
+        dataRouterContext
+      ]
+    );
+    return navigate;
+  }
+  var OutletContext = React2.createContext(null);
+  function useResolvedPath(to, { relative } = {}) {
+    let { matches } = React2.useContext(RouteContext);
+    let { pathname: locationPathname } = useLocation();
+    let routePathnamesJson = JSON.stringify(getResolveToMatches(matches));
+    return React2.useMemo(
+      () => resolveTo(
+        to,
+        JSON.parse(routePathnamesJson),
+        locationPathname,
+        relative === "path"
+      ),
+      [to, routePathnamesJson, locationPathname, relative]
+    );
+  }
+  function useRoutesImpl(routes, locationArg, dataRouterOpts) {
+    invariant(
+      useInRouterContext(),
+      // TODO: This error is probably because they somehow have 2 versions of the
+      // router loaded. We can help them understand how to avoid that.
+      `useRoutes() may be used only in the context of a <Router> component.`
+    );
+    let { navigator: navigator2 } = React2.useContext(NavigationContext);
+    let { matches: parentMatches } = React2.useContext(RouteContext);
+    let routeMatch = parentMatches[parentMatches.length - 1];
+    let parentParams = routeMatch ? routeMatch.params : {};
+    let parentPathname = routeMatch ? routeMatch.pathname : "/";
+    let parentPathnameBase = routeMatch ? routeMatch.pathnameBase : "/";
+    let parentRoute = routeMatch && routeMatch.route;
+    if (ENABLE_DEV_WARNINGS) {
+      let parentPath = parentRoute && parentRoute.path || "";
+      warningOnce(
+        parentPathname,
+        !parentRoute || parentPath.endsWith("*") || parentPath.endsWith("*?"),
+        `You rendered descendant <Routes> (or called \`useRoutes()\`) at "${parentPathname}" (under <Route path="${parentPath}">) but the parent route path has no trailing "*". This means if you navigate deeper, the parent won't match anymore and therefore the child routes will never render.
+
+Please change the parent <Route path="${parentPath}"> to <Route path="${parentPath === "/" ? "*" : `${parentPath}/*`}">.`
+      );
+    }
+    let locationFromContext = useLocation();
+    let location;
+    if (locationArg) {
+      let parsedLocationArg = typeof locationArg === "string" ? parsePath(locationArg) : locationArg;
+      invariant(
+        parentPathnameBase === "/" || parsedLocationArg.pathname?.startsWith(parentPathnameBase),
+        `When overriding the location using \`<Routes location>\` or \`useRoutes(routes, location)\`, the location pathname must begin with the portion of the URL pathname that was matched by all parent routes. The current pathname base is "${parentPathnameBase}" but pathname "${parsedLocationArg.pathname}" was given in the \`location\` prop.`
+      );
+      location = parsedLocationArg;
+    } else {
+      location = locationFromContext;
+    }
+    let pathname = location.pathname || "/";
+    let remainingPathname = pathname;
+    if (parentPathnameBase !== "/") {
+      let parentSegments = parentPathnameBase.replace(/^\//, "").split("/");
+      let segments = pathname.replace(/^\//, "").split("/");
+      remainingPathname = "/" + segments.slice(parentSegments.length).join("/");
+    }
+    let matches = dataRouterOpts && dataRouterOpts.state.matches.length ? (
+      // If we're in a data router, use the matches we've already identified but ensure
+      // we have the latest route instances from the manifest in case elements have changed
+      dataRouterOpts.state.matches.map(
+        (m) => Object.assign(m, {
+          route: dataRouterOpts.manifest[m.route.id] || m.route
+        })
+      )
+    ) : matchRoutes(routes, { pathname: remainingPathname });
+    if (ENABLE_DEV_WARNINGS) {
+      warning(
+        parentRoute || matches != null,
+        `No routes matched location "${location.pathname}${location.search}${location.hash}" `
+      );
+      warning(
+        matches == null || matches[matches.length - 1].route.element !== void 0 || matches[matches.length - 1].route.Component !== void 0 || matches[matches.length - 1].route.lazy !== void 0,
+        `Matched leaf route at location "${location.pathname}${location.search}${location.hash}" does not have an element or Component. This means it will render an <Outlet /> with a null value by default resulting in an "empty" page.`
+      );
+    }
+    let renderedMatches = _renderMatches(
+      matches && matches.map(
+        (match) => Object.assign({}, match, {
+          params: Object.assign({}, parentParams, match.params),
+          pathname: joinPaths([
+            parentPathnameBase,
+            // Re-encode pathnames that were decoded inside matchRoutes.
+            // Pre-encode `%`, `?` and `#` ahead of `encodeLocation` because it uses
+            // `new URL()` internally and we need to prevent it from treating
+            // them as separators
+            navigator2.encodeLocation ? navigator2.encodeLocation(
+              match.pathname.replace(/%/g, "%25").replace(/\?/g, "%3F").replace(/#/g, "%23")
+            ).pathname : match.pathname
+          ]),
+          pathnameBase: match.pathnameBase === "/" ? parentPathnameBase : joinPaths([
+            parentPathnameBase,
+            // Re-encode pathnames that were decoded inside matchRoutes
+            // Pre-encode `%`, `?` and `#` ahead of `encodeLocation` because it uses
+            // `new URL()` internally and we need to prevent it from treating
+            // them as separators
+            navigator2.encodeLocation ? navigator2.encodeLocation(
+              match.pathnameBase.replace(/%/g, "%25").replace(/\?/g, "%3F").replace(/#/g, "%23")
+            ).pathname : match.pathnameBase
+          ])
+        })
+      ),
+      parentMatches,
+      dataRouterOpts
+    );
+    if (locationArg && renderedMatches) {
+      return /* @__PURE__ */ React2.createElement(
+        LocationContext.Provider,
+        {
+          value: {
+            location: {
+              pathname: "/",
+              search: "",
+              hash: "",
+              state: null,
+              key: "default",
+              mask: void 0,
+              ...location
+            },
+            navigationType: "POP"
+            /* Pop */
+          }
+        },
+        renderedMatches
+      );
+    }
+    return renderedMatches;
+  }
+  function DefaultErrorComponent() {
+    let error = useRouteError();
+    let message = isRouteErrorResponse(error) ? `${error.status} ${error.statusText}` : error instanceof Error ? error.message : JSON.stringify(error);
+    let stack = error instanceof Error ? error.stack : null;
+    let lightgrey = "rgba(200,200,200, 0.5)";
+    let preStyles = { padding: "0.5rem", backgroundColor: lightgrey };
+    let codeStyles = { padding: "2px 4px", backgroundColor: lightgrey };
+    let devInfo = null;
+    if (ENABLE_DEV_WARNINGS) {
+      console.error(
+        "Error handled by React Router default ErrorBoundary:",
+        error
+      );
+      devInfo = /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement("p", null, "\u{1F4BF} Hey developer \u{1F44B}"), /* @__PURE__ */ React2.createElement("p", null, "You can provide a way better UX than this when your app throws errors by providing your own ", /* @__PURE__ */ React2.createElement("code", { style: codeStyles }, "ErrorBoundary"), " or", " ", /* @__PURE__ */ React2.createElement("code", { style: codeStyles }, "errorElement"), " prop on your route."));
+    }
+    return /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement("h2", null, "Unexpected Application Error!"), /* @__PURE__ */ React2.createElement("h3", { style: { fontStyle: "italic" } }, message), stack ? /* @__PURE__ */ React2.createElement("pre", { style: preStyles }, stack) : null, devInfo);
+  }
+  var defaultErrorElement = /* @__PURE__ */ React2.createElement(DefaultErrorComponent, null);
+  var RenderErrorBoundary = class extends React2.Component {
+    constructor(props) {
+      super(props);
+      this.state = {
+        location: props.location,
+        revalidation: props.revalidation,
+        error: props.error
+      };
+    }
+    static getDerivedStateFromError(error) {
+      return { error };
+    }
+    static getDerivedStateFromProps(props, state) {
+      if (state.location !== props.location || state.revalidation !== "idle" && props.revalidation === "idle") {
+        return {
+          error: props.error,
+          location: props.location,
+          revalidation: props.revalidation
+        };
+      }
+      return {
+        error: props.error !== void 0 ? props.error : state.error,
+        location: state.location,
+        revalidation: props.revalidation || state.revalidation
+      };
+    }
+    componentDidCatch(error, errorInfo) {
+      if (this.props.onError) {
+        this.props.onError(error, errorInfo);
+      } else {
+        console.error(
+          "React Router caught the following error during render",
+          error
+        );
+      }
+    }
+    render() {
+      let error = this.state.error;
+      if (this.context && typeof error === "object" && error && "digest" in error && typeof error.digest === "string") {
+        const decoded = decodeRouteErrorResponseDigest(error.digest);
+        if (decoded) error = decoded;
+      }
+      let result = error !== void 0 ? /* @__PURE__ */ React2.createElement(RouteContext.Provider, { value: this.props.routeContext }, /* @__PURE__ */ React2.createElement(
+        RouteErrorContext.Provider,
+        {
+          value: error,
+          children: this.props.component
+        }
+      )) : this.props.children;
+      if (this.context) {
+        return /* @__PURE__ */ React2.createElement(RSCErrorHandler, { error }, result);
+      }
+      return result;
+    }
+  };
+  RenderErrorBoundary.contextType = RSCRouterContext;
+  var errorRedirectHandledMap = /* @__PURE__ */ new WeakMap();
+  function RSCErrorHandler({
+    children,
+    error
+  }) {
+    let { basename, navigator: navigator2 } = React2.useContext(NavigationContext);
+    if (typeof error === "object" && error && "digest" in error && typeof error.digest === "string") {
+      let redirect2 = decodeRedirectErrorDigest(error.digest);
+      if (redirect2) {
+        let existingRedirect = errorRedirectHandledMap.get(error);
+        if (existingRedirect) throw existingRedirect;
+        let parsed = parseToInfo(redirect2.location, basename);
+        let target = parsed.absoluteURL || parsed.to;
+        validateNavigationTarget(
+          redirect2.location,
+          target,
+          getNavigatorCurrentUrl(navigator2),
+          "allow-explicit"
+        );
+        if (hasInvalidProtocol(target)) {
+          throw new Error("Invalid redirect location");
+        }
+        if (isBrowser && !errorRedirectHandledMap.get(error)) {
+          if (parsed.isExternal || redirect2.reloadDocument) {
+            window.location.href = target;
+          } else {
+            const redirectPromise = Promise.resolve().then(
+              () => window.__reactRouterDataRouter.navigate(parsed.to, {
+                replace: redirect2.replace
+              })
+            );
+            errorRedirectHandledMap.set(error, redirectPromise);
+            throw redirectPromise;
+          }
+        }
+        return /* @__PURE__ */ React2.createElement("meta", { httpEquiv: "refresh", content: `0;url=${target}` });
+      }
+    }
+    return children;
+  }
+  function RenderedRoute({ routeContext, match, children }) {
+    let dataRouterContext = React2.useContext(DataRouterContext);
+    if (dataRouterContext && dataRouterContext.static && dataRouterContext.staticContext && (match.route.errorElement || match.route.ErrorBoundary)) {
+      dataRouterContext.staticContext._deepestRenderedBoundaryId = match.route.id;
+    }
+    return /* @__PURE__ */ React2.createElement(RouteContext.Provider, { value: routeContext }, children);
+  }
+  function _renderMatches(matches, parentMatches = [], dataRouterOpts) {
+    let dataRouterState = dataRouterOpts?.state;
+    if (matches == null) {
+      if (!dataRouterState) {
+        return null;
+      }
+      if (dataRouterState.errors) {
+        matches = dataRouterState.matches;
+      } else if (parentMatches.length === 0 && !dataRouterState.initialized && dataRouterState.matches.length > 0) {
+        matches = dataRouterState.matches;
+      } else {
+        return null;
+      }
+    }
+    let renderedMatches = matches;
+    let errors = dataRouterState?.errors;
+    if (errors != null) {
+      let errorIndex = renderedMatches.findIndex(
+        (m) => m.route.id && errors?.[m.route.id] !== void 0
+      );
+      invariant(
+        errorIndex >= 0,
+        `Could not find a matching route for errors on route IDs: ${Object.keys(
+          errors
+        ).join(",")}`
+      );
+      renderedMatches = renderedMatches.slice(
+        0,
+        Math.min(renderedMatches.length, errorIndex + 1)
+      );
+    }
+    let renderFallback = false;
+    let fallbackIndex = -1;
+    if (dataRouterOpts && dataRouterState) {
+      renderFallback = dataRouterState.renderFallback;
+      for (let i = 0; i < renderedMatches.length; i++) {
+        let match = renderedMatches[i];
+        if (match.route.HydrateFallback || match.route.hydrateFallbackElement) {
+          fallbackIndex = i;
+        }
+        if (match.route.id) {
+          let { loaderData, errors: errors2 } = dataRouterState;
+          let needsToRunLoader = match.route.loader && !loaderData.hasOwnProperty(match.route.id) && (!errors2 || errors2[match.route.id] === void 0);
+          if (match.route.lazy || needsToRunLoader) {
+            if (dataRouterOpts.isStatic) {
+              renderFallback = true;
+            }
+            if (fallbackIndex >= 0) {
+              renderedMatches = renderedMatches.slice(0, fallbackIndex + 1);
+            } else {
+              renderedMatches = [renderedMatches[0]];
+            }
+            break;
+          }
+        }
+      }
+    }
+    let onErrorHandler = dataRouterOpts?.onError;
+    let onError = dataRouterState && onErrorHandler ? (error, errorInfo) => {
+      onErrorHandler(error, {
+        location: dataRouterState.location,
+        params: dataRouterState.matches?.[0]?.params ?? {},
+        pattern: getRoutePattern(dataRouterState.matches),
+        errorInfo
+      });
+    } : void 0;
+    return renderedMatches.reduceRight(
+      (outlet, match, index) => {
+        let error;
+        let shouldRenderHydrateFallback = false;
+        let errorElement = null;
+        let hydrateFallbackElement = null;
+        if (dataRouterState) {
+          error = errors && match.route.id ? errors[match.route.id] : void 0;
+          errorElement = match.route.errorElement || defaultErrorElement;
+          if (renderFallback) {
+            if (fallbackIndex < 0 && index === 0) {
+              warningOnce(
+                "route-fallback",
+                false,
+                "No `HydrateFallback` element provided to render during initial hydration"
+              );
+              shouldRenderHydrateFallback = true;
+              hydrateFallbackElement = null;
+            } else if (fallbackIndex === index) {
+              shouldRenderHydrateFallback = true;
+              hydrateFallbackElement = match.route.hydrateFallbackElement || null;
+            }
+          }
+        }
+        let matches2 = parentMatches.concat(renderedMatches.slice(0, index + 1));
+        let getChildren = () => {
+          let children;
+          if (error) {
+            children = errorElement;
+          } else if (shouldRenderHydrateFallback) {
+            children = hydrateFallbackElement;
+          } else if (match.route.Component) {
+            children = /* @__PURE__ */ React2.createElement(match.route.Component, null);
+          } else if (match.route.element) {
+            children = match.route.element;
+          } else {
+            children = outlet;
+          }
+          return /* @__PURE__ */ React2.createElement(
+            RenderedRoute,
+            {
+              match,
+              routeContext: {
+                outlet,
+                matches: matches2,
+                isDataRoute: dataRouterState != null
+              },
+              children
+            }
+          );
+        };
+        return dataRouterState && (match.route.ErrorBoundary || match.route.errorElement || index === 0) ? /* @__PURE__ */ React2.createElement(
+          RenderErrorBoundary,
+          {
+            location: dataRouterState.location,
+            revalidation: dataRouterState.revalidation,
+            component: errorElement,
+            error,
+            children: getChildren(),
+            routeContext: { outlet: null, matches: matches2, isDataRoute: true },
+            onError
+          }
+        ) : getChildren();
+      },
+      null
+    );
+  }
+  function getDataRouterConsoleError(hookName) {
+    return `${hookName} must be used within a data router.  See https://reactrouter.com/en/main/routers/picking-a-router.`;
+  }
+  function useDataRouterContext(hookName) {
+    let ctx = React2.useContext(DataRouterContext);
+    invariant(ctx, getDataRouterConsoleError(hookName));
+    return ctx;
+  }
+  function useDataRouterState(hookName) {
+    let state = React2.useContext(DataRouterStateContext);
+    invariant(state, getDataRouterConsoleError(hookName));
+    return state;
+  }
+  function useRouteContext(hookName) {
+    let route = React2.useContext(RouteContext);
+    invariant(route, getDataRouterConsoleError(hookName));
+    return route;
+  }
+  function useCurrentRouteId(hookName) {
+    let route = useRouteContext(hookName);
+    let thisRoute = route.matches[route.matches.length - 1];
+    invariant(
+      thisRoute.route.id,
+      `${hookName} can only be used on routes that contain a unique "id"`
+    );
+    return thisRoute.route.id;
+  }
+  function useRouteId() {
+    return useCurrentRouteId(
+      "useRouteId"
+      /* UseRouteId */
+    );
+  }
+  function useNavigation() {
+    let state = useDataRouterState(
+      "useNavigation"
+      /* UseNavigation */
+    );
+    return React2.useMemo(() => {
+      let { matches, historyAction, ...rest } = state.navigation;
+      return rest;
+    }, [state.navigation]);
+  }
+  function useMatches() {
+    let { matches, loaderData } = useDataRouterState(
+      "useMatches"
+      /* UseMatches */
+    );
+    return React2.useMemo(
+      () => matches.map((m) => convertRouteMatchToUiMatch(m, loaderData)),
+      [matches, loaderData]
+    );
+  }
+  function useRouteError() {
+    let error = React2.useContext(RouteErrorContext);
+    let state = useDataRouterState(
+      "useRouteError"
+      /* UseRouteError */
+    );
+    let routeId = useCurrentRouteId(
+      "useRouteError"
+      /* UseRouteError */
+    );
+    if (error !== void 0) {
+      return error;
+    }
+    return state.errors?.[routeId];
+  }
+  function useNavigateStable() {
+    let { router } = useDataRouterContext(
+      "useNavigate"
+      /* UseNavigateStable */
+    );
+    let id2 = useCurrentRouteId(
+      "useNavigate"
+      /* UseNavigateStable */
+    );
+    let activeRef = React2.useRef(false);
+    useIsomorphicLayoutEffect(() => {
+      activeRef.current = true;
+    });
+    let navigate = React2.useCallback(
+      async (to, options = {}) => {
+        warning(activeRef.current, navigateEffectWarning);
+        if (!activeRef.current) return;
+        if (typeof to === "number") {
+          await router.navigate(to);
+        } else {
+          await router.navigate(to, { fromRouteId: id2, ...options });
+        }
+      },
+      [router, id2]
+    );
+    return navigate;
+  }
+  var alreadyWarned = {};
+  function warningOnce(key, cond, message) {
+    if (!cond && !alreadyWarned[key]) {
+      alreadyWarned[key] = true;
+      warning(false, message);
+    }
+  }
+  var USE_OPTIMISTIC = "useOptimistic";
+  var useOptimisticImpl = React3[USE_OPTIMISTIC];
+  var MemoizedDataRoutes = React3.memo(DataRoutes2);
+  function DataRoutes2({
+    routes,
+    manifest,
+    future,
+    state,
+    isStatic,
+    onError
+  }) {
+    return useRoutesImpl(routes, void 0, {
+      manifest,
+      state,
+      isStatic,
+      onError,
+      future
+    });
+  }
+  function MemoryRouter({
+    basename,
+    children,
+    initialEntries,
+    initialIndex,
+    useTransitions
+  }) {
+    let historyRef = React3.useRef();
+    if (historyRef.current == null) {
+      historyRef.current = createMemoryHistory({
+        initialEntries,
+        initialIndex,
+        v5Compat: true
+      });
+    }
+    let history = historyRef.current;
+    let [state, setStateImpl] = React3.useState({
+      action: history.action,
+      location: history.location
+    });
+    let setState = React3.useCallback(
+      (newState) => {
+        if (useTransitions === false) {
+          setStateImpl(newState);
+        } else {
+          React3.startTransition(() => setStateImpl(newState));
+        }
+      },
+      [useTransitions]
+    );
+    React3.useLayoutEffect(() => history.listen(setState), [history, setState]);
+    return /* @__PURE__ */ React3.createElement(
+      Router,
+      {
+        basename,
+        children,
+        location: state.location,
+        navigationType: state.action,
+        navigator: history,
+        useTransitions
+      }
+    );
+  }
+  function Router({
+    basename: basenameProp = "/",
+    children = null,
+    location: locationProp,
+    navigationType = "POP",
+    navigator: navigator2,
+    static: staticProp = false,
+    useTransitions
+  }) {
+    invariant(
+      !useInRouterContext(),
+      `You cannot render a <Router> inside another <Router>. You should never have more than one in your app.`
+    );
+    let basename = basenameProp.replace(/^\/*/, "/");
+    let navigationContext = React3.useMemo(
+      () => ({
+        basename,
+        navigator: navigator2,
+        static: staticProp,
+        useTransitions,
+        future: {}
+      }),
+      [basename, navigator2, staticProp, useTransitions]
+    );
+    if (typeof locationProp === "string") {
+      locationProp = parsePath(locationProp);
+    }
+    let {
+      pathname = "/",
+      search = "",
+      hash = "",
+      state = null,
+      key = "default",
+      mask
+    } = locationProp;
+    let locationContext = React3.useMemo(() => {
+      let trailingPathname = stripBasename(pathname, basename);
+      if (trailingPathname == null) {
+        return null;
+      }
+      return {
+        location: {
+          pathname: trailingPathname,
+          search,
+          hash,
+          state,
+          key,
+          mask
+        },
+        navigationType
+      };
+    }, [basename, pathname, search, hash, state, key, navigationType, mask]);
+    warning(
+      locationContext != null,
+      `<Router basename="${basename}"> is not able to match the URL "${pathname}${search}${hash}" because it does not start with the basename, so the <Router> won't render anything.`
+    );
+    if (locationContext == null) {
+      return null;
+    }
+    return /* @__PURE__ */ React3.createElement(NavigationContext.Provider, { value: navigationContext }, /* @__PURE__ */ React3.createElement(LocationContext.Provider, { children, value: locationContext }));
+  }
+  var defaultMethod = "get";
+  var defaultEncType = "application/x-www-form-urlencoded";
+  function isHtmlElement(object) {
+    return typeof HTMLElement !== "undefined" && object instanceof HTMLElement;
+  }
+  function isButtonElement(object) {
+    return isHtmlElement(object) && object.tagName.toLowerCase() === "button";
+  }
+  function isFormElement(object) {
+    return isHtmlElement(object) && object.tagName.toLowerCase() === "form";
+  }
+  function isInputElement(object) {
+    return isHtmlElement(object) && object.tagName.toLowerCase() === "input";
+  }
+  function isModifiedEvent(event) {
+    return !!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey);
+  }
+  function shouldProcessLinkClick(event, target) {
+    return event.button === 0 && // Ignore everything but left clicks
+    (!target || target === "_self") && // Let browser handle "target=_blank" etc.
+    !isModifiedEvent(event);
+  }
+  var _formDataSupportsSubmitter = null;
+  function isFormDataSubmitterSupported() {
+    if (_formDataSupportsSubmitter === null) {
+      try {
+        new FormData(
+          document.createElement("form"),
+          // @ts-expect-error if FormData supports the submitter parameter, this will throw
+          0
+        );
+        _formDataSupportsSubmitter = false;
+      } catch (e2) {
+        _formDataSupportsSubmitter = true;
+      }
+    }
+    return _formDataSupportsSubmitter;
+  }
+  var supportedFormEncTypes = /* @__PURE__ */ new Set([
+    "application/x-www-form-urlencoded",
+    "multipart/form-data",
+    "text/plain"
+  ]);
+  function getFormEncType(encType) {
+    if (encType != null && !supportedFormEncTypes.has(encType)) {
+      warning(
+        false,
+        `"${encType}" is not a valid \`encType\` for \`<Form>\`/\`<fetcher.Form>\` and will default to "${defaultEncType}"`
+      );
+      return null;
+    }
+    return encType;
+  }
+  function getFormSubmissionInfo(target, basename) {
+    let method;
+    let action;
+    let encType;
+    let formData;
+    let body;
+    if (isFormElement(target)) {
+      let attr = target.getAttribute("action");
+      action = attr ? stripBasename(attr, basename) : null;
+      method = target.getAttribute("method") || defaultMethod;
+      encType = getFormEncType(target.getAttribute("enctype")) || defaultEncType;
+      formData = new FormData(target);
+    } else if (isButtonElement(target) || isInputElement(target) && (target.type === "submit" || target.type === "image")) {
+      let form = target.form;
+      if (form == null) {
+        throw new Error(
+          `Cannot submit a <button> or <input type="submit"> without a <form>`
+        );
+      }
+      let attr = target.getAttribute("formaction") || form.getAttribute("action");
+      action = attr ? stripBasename(attr, basename) : null;
+      method = target.getAttribute("formmethod") || form.getAttribute("method") || defaultMethod;
+      encType = getFormEncType(target.getAttribute("formenctype")) || getFormEncType(form.getAttribute("enctype")) || defaultEncType;
+      formData = new FormData(form, target);
+      if (!isFormDataSubmitterSupported()) {
+        let { name, type, value } = target;
+        if (type === "image") {
+          let prefix = name ? `${name}.` : "";
+          formData.append(`${prefix}x`, "0");
+          formData.append(`${prefix}y`, "0");
+        } else if (name) {
+          formData.append(name, value);
+        }
+      }
+    } else if (isHtmlElement(target)) {
+      throw new Error(
+        `Cannot submit element that is not <form>, <button>, or <input type="submit|image">`
+      );
+    } else {
+      method = defaultMethod;
+      action = null;
+      encType = defaultEncType;
+      body = target;
+    }
+    if (formData && encType === "text/plain") {
+      body = formData;
+      formData = void 0;
+    }
+    return { action, method: method.toLowerCase(), encType, formData, body };
+  }
+  var objectProtoNames2 = Object.getOwnPropertyNames(Object.prototype).sort().join("\0");
+  var ESCAPE_LOOKUP = {
+    "&": "\\u0026",
+    ">": "\\u003e",
+    "<": "\\u003c",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029"
+  };
+  var ESCAPE_REGEX = /[&><\u2028\u2029]/g;
+  function escapeHtml(html) {
+    return html.replace(ESCAPE_REGEX, (match) => ESCAPE_LOOKUP[match]);
+  }
+  function invariant2(value, message) {
+    if (value === false || value === null || typeof value === "undefined") {
+      throw new Error(message);
+    }
+  }
+  function singleFetchUrl(reqUrl, basename, trailingSlashAware, extension) {
+    let url = typeof reqUrl === "string" ? new URL(
+      reqUrl,
+      // This can be called during the SSR flow via PrefetchPageLinksImpl so
+      // don't assume window is available
+      typeof window === "undefined" ? "server://singlefetch/" : window.location.origin
+    ) : reqUrl;
+    if (trailingSlashAware) {
+      if (url.pathname.endsWith("/")) {
+        url.pathname = `${url.pathname}_.${extension}`;
+      } else {
+        url.pathname = `${url.pathname}.${extension}`;
+      }
+    } else {
+      if (url.pathname === "/") {
+        url.pathname = `_root.${extension}`;
+      } else if (basename && stripBasename(url.pathname, basename) === "/") {
+        url.pathname = `${removeTrailingSlash(basename)}/_root.${extension}`;
+      } else {
+        url.pathname = `${removeTrailingSlash(url.pathname)}.${extension}`;
+      }
+    }
+    return url;
+  }
+  async function loadRouteModule(route, routeModulesCache) {
+    if (route.id in routeModulesCache) {
+      return routeModulesCache[route.id];
+    }
+    try {
+      let routeModule = await import(
+        /* @vite-ignore */
+        /* webpackIgnore: true */
+        route.module
+      );
+      routeModulesCache[route.id] = routeModule;
+      return routeModule;
+    } catch (error) {
+      console.error(
+        `Error loading route module \`${route.module}\`, reloading page...`
+      );
+      console.error(error);
+      if (window.__reactRouterContext && window.__reactRouterContext.isSpaMode && // @ts-expect-error
+      import_meta.hot) {
+        throw error;
+      }
+      window.location.reload();
+      return new Promise(() => {
+      });
+    }
+  }
+  function isPageLinkDescriptor(object) {
+    return object != null && typeof object.page === "string";
+  }
+  function isHtmlLinkDescriptor(object) {
+    if (object == null) {
+      return false;
+    }
+    if (object.href == null) {
+      return object.rel === "preload" && typeof object.imageSrcSet === "string" && typeof object.imageSizes === "string";
+    }
+    return typeof object.rel === "string" && typeof object.href === "string";
+  }
+  async function getKeyedPrefetchLinks(matches, manifest, routeModules) {
+    let links = await Promise.all(
+      matches.map(async (match) => {
+        let route = manifest.routes[match.route.id];
+        if (route) {
+          let mod = await loadRouteModule(route, routeModules);
+          return mod.links ? mod.links() : [];
+        }
+        return [];
+      })
+    );
+    return dedupeLinkDescriptors(
+      links.flat(1).filter(isHtmlLinkDescriptor).filter((link) => link.rel === "stylesheet" || link.rel === "preload").map(
+        (link) => link.rel === "stylesheet" ? { ...link, rel: "prefetch", as: "style" } : { ...link, rel: "prefetch" }
+      )
+    );
+  }
+  function getNewMatchesForLinks(page, nextMatches, currentMatches, manifest, location, mode) {
+    let isNew = (match, index) => {
+      if (!currentMatches[index]) return true;
+      return match.route.id !== currentMatches[index].route.id;
+    };
+    let matchPathChanged = (match, index) => {
+      return (
+        // param change, /users/123 -> /users/456
+        currentMatches[index].pathname !== match.pathname || // splat param changed, which is not present in match.path
+        // e.g. /files/images/avatar.jpg -> files/finances.xls
+        currentMatches[index].route.path?.endsWith("*") && currentMatches[index].params["*"] !== match.params["*"]
+      );
+    };
+    if (mode === "assets") {
+      return nextMatches.filter(
+        (match, index) => isNew(match, index) || matchPathChanged(match, index)
+      );
+    }
+    if (mode === "data") {
+      return nextMatches.filter((match, index) => {
+        let manifestRoute = manifest.routes[match.route.id];
+        if (!manifestRoute || !manifestRoute.hasLoader) {
+          return false;
+        }
+        if (isNew(match, index) || matchPathChanged(match, index)) {
+          return true;
+        }
+        if (match.route.shouldRevalidate) {
+          let routeChoice = match.route.shouldRevalidate({
+            currentUrl: new URL(
+              location.pathname + location.search + location.hash,
+              window.origin
+            ),
+            currentParams: currentMatches[0]?.params || {},
+            nextUrl: new URL(page, window.origin),
+            nextParams: match.params,
+            defaultShouldRevalidate: true
+          });
+          if (typeof routeChoice === "boolean") {
+            return routeChoice;
+          }
+        }
+        return true;
+      });
+    }
+    return [];
+  }
+  function getModuleLinkHrefs(matches, manifest, { includeHydrateFallback } = {}) {
+    return dedupeHrefs(
+      matches.map((match) => {
+        let route = manifest.routes[match.route.id];
+        if (!route) return [];
+        let hrefs = [route.module];
+        if (route.clientActionModule) {
+          hrefs = hrefs.concat(route.clientActionModule);
+        }
+        if (route.clientLoaderModule) {
+          hrefs = hrefs.concat(route.clientLoaderModule);
+        }
+        if (includeHydrateFallback && route.hydrateFallbackModule) {
+          hrefs = hrefs.concat(route.hydrateFallbackModule);
+        }
+        if (route.imports) {
+          hrefs = hrefs.concat(route.imports);
+        }
+        return hrefs;
+      }).flat(1)
+    );
+  }
+  function dedupeHrefs(hrefs) {
+    return [...new Set(hrefs)];
+  }
+  function sortKeys(obj) {
+    let sorted = {};
+    let keys = Object.keys(obj).sort();
+    for (let key of keys) {
+      sorted[key] = obj[key];
+    }
+    return sorted;
+  }
+  function dedupeLinkDescriptors(descriptors, preloads) {
+    let set = /* @__PURE__ */ new Set();
+    let preloadsSet = new Set(preloads);
+    return descriptors.reduce((deduped, descriptor) => {
+      let alreadyModulePreload = preloads && !isPageLinkDescriptor(descriptor) && descriptor.as === "script" && descriptor.href && preloadsSet.has(descriptor.href);
+      if (alreadyModulePreload) {
+        return deduped;
+      }
+      let key = JSON.stringify(sortKeys(descriptor));
+      if (!set.has(key)) {
+        set.add(key);
+        deduped.push({ key, link: descriptor });
+      }
+      return deduped;
+    }, []);
+  }
+  function useDataRouterContext2() {
+    let context = React8.useContext(DataRouterContext);
+    invariant2(
+      context,
+      "You must render this element inside a <DataRouterContext.Provider> element"
+    );
+    return context;
+  }
+  function useDataRouterStateContext() {
+    let context = React8.useContext(DataRouterStateContext);
+    invariant2(
+      context,
+      "You must render this element inside a <DataRouterStateContext.Provider> element"
+    );
+    return context;
+  }
+  var FrameworkContext = React8.createContext(void 0);
+  FrameworkContext.displayName = "FrameworkContext";
+  function useFrameworkContext() {
+    let context = React8.useContext(FrameworkContext);
+    invariant2(
+      context,
+      "You must render this element inside a <HydratedRouter> element"
+    );
+    return context;
+  }
+  function usePrefetchBehavior(prefetch, theirElementProps) {
+    let frameworkContext = React8.useContext(FrameworkContext);
+    let [maybePrefetch, setMaybePrefetch] = React8.useState(false);
+    let [shouldPrefetch, setShouldPrefetch] = React8.useState(false);
+    let { onFocus, onBlur, onMouseEnter, onMouseLeave, onTouchStart } = theirElementProps;
+    let ref = React8.useRef(null);
+    React8.useEffect(() => {
+      if (prefetch === "render") {
+        setShouldPrefetch(true);
+      }
+      if (prefetch === "viewport") {
+        let callback = (entries) => {
+          entries.forEach((entry) => {
+            setShouldPrefetch(entry.isIntersecting);
+          });
+        };
+        let observer = new IntersectionObserver(callback, { threshold: 0.5 });
+        if (ref.current) observer.observe(ref.current);
+        return () => {
+          observer.disconnect();
+        };
+      }
+    }, [prefetch]);
+    React8.useEffect(() => {
+      if (maybePrefetch) {
+        let id2 = setTimeout(() => {
+          setShouldPrefetch(true);
+        }, 100);
+        return () => {
+          clearTimeout(id2);
+        };
+      }
+    }, [maybePrefetch]);
+    let setIntent = () => {
+      setMaybePrefetch(true);
+    };
+    let cancelIntent = () => {
+      setMaybePrefetch(false);
+      setShouldPrefetch(false);
+    };
+    if (!frameworkContext) {
+      return [false, ref, {}];
+    }
+    if (prefetch !== "intent") {
+      return [shouldPrefetch, ref, {}];
+    }
+    return [
+      shouldPrefetch,
+      ref,
+      {
+        onFocus: composeEventHandlers(onFocus, setIntent),
+        onBlur: composeEventHandlers(onBlur, cancelIntent),
+        onMouseEnter: composeEventHandlers(onMouseEnter, setIntent),
+        onMouseLeave: composeEventHandlers(onMouseLeave, cancelIntent),
+        onTouchStart: composeEventHandlers(onTouchStart, setIntent)
+      }
+    ];
+  }
+  function composeEventHandlers(theirHandler, ourHandler) {
+    return (event) => {
+      theirHandler && theirHandler(event);
+      if (!event.defaultPrevented) {
+        ourHandler(event);
+      }
+    };
+  }
+  function PrefetchPageLinks({ page, ...linkProps }) {
+    let rsc = useIsRSCRouterContext();
+    let { nonce: contextNonce } = useFrameworkContext();
+    let { router } = useDataRouterContext2();
+    let matches = React8.useMemo(
+      () => matchRoutes(router.routes, page, router.basename),
+      [router.routes, page, router.basename]
+    );
+    if (!matches) {
+      return null;
+    }
+    if (linkProps.nonce == null && contextNonce) {
+      linkProps = { ...linkProps, nonce: contextNonce };
+    }
+    if (rsc) {
+      return /* @__PURE__ */ React8.createElement(RSCPrefetchPageLinksImpl, { page, matches, ...linkProps });
+    }
+    return /* @__PURE__ */ React8.createElement(PrefetchPageLinksImpl, { page, matches, ...linkProps });
+  }
+  function useKeyedPrefetchLinks(matches) {
+    let { manifest, routeModules } = useFrameworkContext();
+    let [keyedPrefetchLinks, setKeyedPrefetchLinks] = React8.useState([]);
+    React8.useEffect(() => {
+      let interrupted = false;
+      void getKeyedPrefetchLinks(matches, manifest, routeModules).then(
+        (links) => {
+          if (!interrupted) {
+            setKeyedPrefetchLinks(links);
+          }
+        }
+      );
+      return () => {
+        interrupted = true;
+      };
+    }, [matches, manifest, routeModules]);
+    return keyedPrefetchLinks;
+  }
+  function RSCPrefetchPageLinksImpl({
+    page,
+    matches: nextMatches,
+    ...linkProps
+  }) {
+    let location = useLocation();
+    let { future } = useFrameworkContext();
+    let { basename } = useDataRouterContext2();
+    let dataHrefs = React8.useMemo(() => {
+      if (page === location.pathname + location.search + location.hash) {
+        return [];
+      }
+      let url = singleFetchUrl(
+        page,
+        basename,
+        future.v8_trailingSlashAwareDataRequests,
+        "rsc"
+      );
+      let hasSomeRoutesWithShouldRevalidate = false;
+      let targetRoutes = [];
+      for (let match of nextMatches) {
+        if (typeof match.route.shouldRevalidate === "function") {
+          hasSomeRoutesWithShouldRevalidate = true;
+        } else {
+          targetRoutes.push(match.route.id);
+        }
+      }
+      if (hasSomeRoutesWithShouldRevalidate && targetRoutes.length > 0) {
+        url.searchParams.set("_routes", targetRoutes.join(","));
+      }
+      return [url.pathname + url.search];
+    }, [
+      basename,
+      future.v8_trailingSlashAwareDataRequests,
+      page,
+      location,
+      nextMatches
+    ]);
+    return /* @__PURE__ */ React8.createElement(React8.Fragment, null, dataHrefs.map((href) => /* @__PURE__ */ React8.createElement("link", { key: href, rel: "prefetch", as: "fetch", href, ...linkProps })));
+  }
+  function PrefetchPageLinksImpl({
+    page,
+    matches: nextMatches,
+    ...linkProps
+  }) {
+    let location = useLocation();
+    let { future, manifest, routeModules } = useFrameworkContext();
+    let { basename } = useDataRouterContext2();
+    let { loaderData, matches } = useDataRouterStateContext();
+    let newMatchesForData = React8.useMemo(
+      () => getNewMatchesForLinks(
+        page,
+        nextMatches,
+        matches,
+        manifest,
+        location,
+        "data"
+      ),
+      [page, nextMatches, matches, manifest, location]
+    );
+    let newMatchesForAssets = React8.useMemo(
+      () => getNewMatchesForLinks(
+        page,
+        nextMatches,
+        matches,
+        manifest,
+        location,
+        "assets"
+      ),
+      [page, nextMatches, matches, manifest, location]
+    );
+    let dataHrefs = React8.useMemo(() => {
+      if (page === location.pathname + location.search + location.hash) {
+        return [];
+      }
+      let routesParams = /* @__PURE__ */ new Set();
+      let foundOptOutRoute = false;
+      nextMatches.forEach((m) => {
+        let manifestRoute = manifest.routes[m.route.id];
+        if (!manifestRoute || !manifestRoute.hasLoader) {
+          return;
+        }
+        if (!newMatchesForData.some((m2) => m2.route.id === m.route.id) && m.route.id in loaderData && routeModules[m.route.id]?.shouldRevalidate) {
+          foundOptOutRoute = true;
+        } else if (manifestRoute.hasClientLoader) {
+          foundOptOutRoute = true;
+        } else {
+          routesParams.add(m.route.id);
+        }
+      });
+      if (routesParams.size === 0) {
+        return [];
+      }
+      let url = singleFetchUrl(
+        page,
+        basename,
+        future.v8_trailingSlashAwareDataRequests,
+        "data"
+      );
+      if (foundOptOutRoute && routesParams.size > 0) {
+        url.searchParams.set(
+          "_routes",
+          nextMatches.filter((m) => routesParams.has(m.route.id)).map((m) => m.route.id).join(",")
+        );
+      }
+      return [url.pathname + url.search];
+    }, [
+      basename,
+      future.v8_trailingSlashAwareDataRequests,
+      loaderData,
+      location,
+      manifest,
+      newMatchesForData,
+      nextMatches,
+      page,
+      routeModules
+    ]);
+    let moduleHrefs = React8.useMemo(
+      () => getModuleLinkHrefs(newMatchesForAssets, manifest),
+      [newMatchesForAssets, manifest]
+    );
+    let keyedPrefetchLinks = useKeyedPrefetchLinks(newMatchesForAssets);
+    return /* @__PURE__ */ React8.createElement(React8.Fragment, null, dataHrefs.map((href) => /* @__PURE__ */ React8.createElement("link", { key: href, rel: "prefetch", as: "fetch", href, ...linkProps })), moduleHrefs.map((href) => /* @__PURE__ */ React8.createElement("link", { key: href, rel: "modulepreload", href, ...linkProps })), keyedPrefetchLinks.map(({ key, link }) => (
+      // these don't spread `linkProps` because they are full link descriptors
+      // already with their own props
+      /* @__PURE__ */ React8.createElement(
+        "link",
+        {
+          key,
+          nonce: linkProps.nonce,
+          ...link,
+          crossOrigin: link.crossOrigin ?? linkProps.crossOrigin
+        }
+      )
+    )));
+  }
+  function mergeRefs(...refs) {
+    return (value) => {
+      refs.forEach((ref) => {
+        if (typeof ref === "function") {
+          ref(value);
+        } else if (ref != null) {
+          ref.current = value;
+        }
+      });
+    };
+  }
+  var isBrowser2 = typeof window !== "undefined" && typeof window.document !== "undefined" && typeof window.document.createElement !== "undefined";
+  try {
+    if (isBrowser2) {
+      window.__reactRouterVersion = // @ts-expect-error
+      "7.18.3";
+    }
+  } catch (e2) {
+  }
+  function HistoryRouter({
+    basename,
+    children,
+    history,
+    useTransitions
+  }) {
+    let [state, setStateImpl] = React10.useState({
+      action: history.action,
+      location: history.location
+    });
+    let setState = React10.useCallback(
+      (newState) => {
+        if (useTransitions === false) {
+          setStateImpl(newState);
+        } else {
+          React10.startTransition(() => setStateImpl(newState));
+        }
+      },
+      [useTransitions]
+    );
+    React10.useLayoutEffect(() => history.listen(setState), [history, setState]);
+    return /* @__PURE__ */ React10.createElement(
+      Router,
+      {
+        basename,
+        children,
+        location: state.location,
+        navigationType: state.action,
+        navigator: history,
+        useTransitions
+      }
+    );
+  }
+  HistoryRouter.displayName = "unstable_HistoryRouter";
+  var Link = React10.forwardRef(
+    function LinkWithRef({
+      onClick,
+      discover = "render",
+      prefetch = "none",
+      relative,
+      reloadDocument,
+      replace: replace2,
+      mask,
+      state,
+      target,
+      to,
+      preventScrollReset,
+      viewTransition,
+      defaultShouldRevalidate,
+      ...rest
+    }, forwardedRef) {
+      let { basename, navigator: navigator2, useTransitions } = React10.useContext(NavigationContext);
+      let isAbsolute = typeof to === "string" && ABSOLUTE_URL_REGEX.test(to);
+      let parsed = parseToInfo(to, basename);
+      to = parsed.to;
+      let href = useHref(to, { relative });
+      let location = useLocation();
+      let maskedHref = null;
+      if (mask) {
+        let resolved = resolveTo(
+          mask,
+          [],
+          location.mask ? location.mask.pathname : "/",
+          true
+        );
+        if (basename !== "/") {
+          resolved.pathname = resolved.pathname === "/" ? basename : joinPaths([basename, resolved.pathname]);
+        }
+        maskedHref = navigator2.createHref(resolved);
+      }
+      let [shouldPrefetch, prefetchRef, prefetchHandlers] = usePrefetchBehavior(
+        prefetch,
+        rest
+      );
+      let internalOnClick = useLinkClickHandler(to, {
+        replace: replace2,
+        mask,
+        state,
+        target,
+        preventScrollReset,
+        relative,
+        viewTransition,
+        defaultShouldRevalidate,
+        useTransitions
+      });
+      function handleClick(event) {
+        if (onClick) onClick(event);
+        if (!event.defaultPrevented) {
+          internalOnClick(event);
+        }
+      }
+      let isSpaLink = !(parsed.isExternal || reloadDocument);
+      let link = (
+        // eslint-disable-next-line jsx-a11y/anchor-has-content
+        /* @__PURE__ */ React10.createElement(
+          "a",
+          {
+            ...rest,
+            ...prefetchHandlers,
+            href: (isSpaLink ? maskedHref : void 0) || parsed.absoluteURL || href,
+            onClick: isSpaLink ? handleClick : onClick,
+            ref: mergeRefs(forwardedRef, prefetchRef),
+            target,
+            "data-discover": !isAbsolute && discover === "render" ? "true" : void 0
+          }
+        )
+      );
+      return shouldPrefetch && !isAbsolute ? /* @__PURE__ */ React10.createElement(React10.Fragment, null, link, /* @__PURE__ */ React10.createElement(PrefetchPageLinks, { page: href })) : link;
+    }
+  );
+  Link.displayName = "Link";
+  var NavLink = React10.forwardRef(
+    function NavLinkWithRef({
+      "aria-current": ariaCurrentProp = "page",
+      caseSensitive = false,
+      className: classNameProp = "",
+      end = false,
+      style: styleProp,
+      to,
+      viewTransition,
+      children,
+      ...rest
+    }, ref) {
+      let path = useResolvedPath(to, { relative: rest.relative });
+      let location = useLocation();
+      let routerState = React10.useContext(DataRouterStateContext);
+      let { navigator: navigator2, basename } = React10.useContext(NavigationContext);
+      let isTransitioning = routerState != null && // Conditional usage is OK here because the usage of a data router is static
+      // eslint-disable-next-line react-hooks/rules-of-hooks
+      useViewTransitionState(path) && viewTransition === true;
+      let toPathname = navigator2.encodeLocation ? navigator2.encodeLocation(path).pathname : path.pathname;
+      let locationPathname = location.pathname;
+      let nextLocationPathname = routerState && routerState.navigation && routerState.navigation.location ? routerState.navigation.location.pathname : null;
+      if (!caseSensitive) {
+        locationPathname = locationPathname.toLowerCase();
+        nextLocationPathname = nextLocationPathname ? nextLocationPathname.toLowerCase() : null;
+        toPathname = toPathname.toLowerCase();
+      }
+      if (nextLocationPathname && basename) {
+        nextLocationPathname = stripBasename(nextLocationPathname, basename) || nextLocationPathname;
+      }
+      const endSlashPosition = toPathname !== "/" && toPathname.endsWith("/") ? toPathname.length - 1 : toPathname.length;
+      let isActive = locationPathname === toPathname || !end && locationPathname.startsWith(toPathname) && locationPathname.charAt(endSlashPosition) === "/";
+      let isPending = nextLocationPathname != null && (nextLocationPathname === toPathname || !end && nextLocationPathname.startsWith(toPathname) && nextLocationPathname.charAt(toPathname.length) === "/");
+      let renderProps = {
+        isActive,
+        isPending,
+        isTransitioning
+      };
+      let ariaCurrent = isActive ? ariaCurrentProp : void 0;
+      let className;
+      if (typeof classNameProp === "function") {
+        className = classNameProp(renderProps);
+      } else {
+        className = [
+          classNameProp,
+          isActive ? "active" : null,
+          isPending ? "pending" : null,
+          isTransitioning ? "transitioning" : null
+        ].filter(Boolean).join(" ");
+      }
+      let style = typeof styleProp === "function" ? styleProp(renderProps) : styleProp;
+      return /* @__PURE__ */ React10.createElement(
+        Link,
+        {
+          ...rest,
+          "aria-current": ariaCurrent,
+          className,
+          ref,
+          style,
+          to,
+          viewTransition
+        },
+        typeof children === "function" ? children(renderProps) : children
+      );
+    }
+  );
+  NavLink.displayName = "NavLink";
+  var Form = React10.forwardRef(
+    ({
+      discover = "render",
+      fetcherKey,
+      navigate,
+      reloadDocument,
+      replace: replace2,
+      state,
+      method = defaultMethod,
+      action,
+      onSubmit,
+      relative,
+      preventScrollReset,
+      viewTransition,
+      defaultShouldRevalidate,
+      ...props
+    }, forwardedRef) => {
+      let { useTransitions } = React10.useContext(NavigationContext);
+      let submit = useSubmit();
+      let formAction = useFormAction(action, { relative });
+      let formMethod = method.toLowerCase() === "get" ? "get" : "post";
+      let isAbsolute = typeof action === "string" && ABSOLUTE_URL_REGEX.test(action);
+      let submitHandler = (event) => {
+        onSubmit && onSubmit(event);
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        let submitter = event.nativeEvent.submitter;
+        let submitMethod = submitter?.getAttribute("formmethod") || method;
+        let doSubmit = () => submit(submitter || event.currentTarget, {
+          fetcherKey,
+          method: submitMethod,
+          navigate,
+          replace: replace2,
+          state,
+          relative,
+          preventScrollReset,
+          viewTransition,
+          defaultShouldRevalidate
+        });
+        if (useTransitions && navigate !== false) {
+          React10.startTransition(() => doSubmit());
+        } else {
+          doSubmit();
+        }
+      };
+      return /* @__PURE__ */ React10.createElement(
+        "form",
+        {
+          ref: forwardedRef,
+          method: formMethod,
+          action: formAction,
+          onSubmit: reloadDocument ? onSubmit : submitHandler,
+          ...props,
+          "data-discover": !isAbsolute && discover === "render" ? "true" : void 0
+        }
+      );
+    }
+  );
+  Form.displayName = "Form";
+  function ScrollRestoration({
+    getKey,
+    storageKey,
+    ...props
+  }) {
+    let remixContext = React10.useContext(FrameworkContext);
+    let { basename } = React10.useContext(NavigationContext);
+    let location = useLocation();
+    let matches = useMatches();
+    useScrollRestoration({ getKey, storageKey });
+    let ssrKey = React10.useMemo(
+      () => {
+        if (!remixContext || !getKey) return null;
+        let userKey = getScrollRestorationKey(
+          location,
+          matches,
+          basename,
+          getKey
+        );
+        return userKey !== location.key ? userKey : null;
+      },
+      // Nah, we only need this the first time for the SSR render
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      []
+    );
+    if (!remixContext || remixContext.isSpaMode) {
+      return null;
+    }
+    let restoreScroll = ((storageKey2, restoreKey) => {
+      if (!window.history.state || !window.history.state.key) {
+        let key = Math.random().toString(32).slice(2);
+        window.history.replaceState({ key }, "");
+      }
+      try {
+        let positions = JSON.parse(sessionStorage.getItem(storageKey2) || "{}");
+        let storedY = positions[restoreKey || window.history.state.key];
+        if (typeof storedY === "number") {
+          window.scrollTo(0, storedY);
+        }
+      } catch (error) {
+        console.error(error);
+        sessionStorage.removeItem(storageKey2);
+      }
+    }).toString();
+    if (props.nonce == null && remixContext?.nonce) {
+      props.nonce = remixContext.nonce;
+    }
+    return /* @__PURE__ */ React10.createElement(
+      "script",
+      {
+        ...props,
+        suppressHydrationWarning: true,
+        dangerouslySetInnerHTML: {
+          __html: `(${restoreScroll})(${escapeHtml(
+            JSON.stringify(storageKey || SCROLL_RESTORATION_STORAGE_KEY)
+          )}, ${escapeHtml(JSON.stringify(ssrKey))})`
+        }
+      }
+    );
+  }
+  ScrollRestoration.displayName = "ScrollRestoration";
+  function getDataRouterConsoleError2(hookName) {
+    return `${hookName} must be used within a data router.  See https://reactrouter.com/en/main/routers/picking-a-router.`;
+  }
+  function useDataRouterContext3(hookName) {
+    let ctx = React10.useContext(DataRouterContext);
+    invariant(ctx, getDataRouterConsoleError2(hookName));
+    return ctx;
+  }
+  function useDataRouterState2(hookName) {
+    let state = React10.useContext(DataRouterStateContext);
+    invariant(state, getDataRouterConsoleError2(hookName));
+    return state;
+  }
+  function useLinkClickHandler(to, {
+    target,
+    replace: replaceProp,
+    mask,
+    state,
+    preventScrollReset,
+    relative,
+    viewTransition,
+    defaultShouldRevalidate,
+    useTransitions
+  } = {}) {
+    let navigate = useNavigate();
+    let location = useLocation();
+    let path = useResolvedPath(to, { relative });
+    return React10.useCallback(
+      (event) => {
+        if (shouldProcessLinkClick(event, target)) {
+          event.preventDefault();
+          let replace2 = replaceProp !== void 0 ? replaceProp : createPath(location) === createPath(path);
+          let doNavigate = () => navigate(to, {
+            replace: replace2,
+            mask,
+            state,
+            preventScrollReset,
+            relative,
+            viewTransition,
+            defaultShouldRevalidate
+          });
+          if (useTransitions) {
+            React10.startTransition(() => doNavigate());
+          } else {
+            doNavigate();
+          }
+        }
+      },
+      [
+        location,
+        navigate,
+        path,
+        replaceProp,
+        mask,
+        state,
+        target,
+        to,
+        preventScrollReset,
+        relative,
+        viewTransition,
+        defaultShouldRevalidate,
+        useTransitions
+      ]
+    );
+  }
+  var fetcherId = 0;
+  var getUniqueFetcherId = () => `__${String(++fetcherId)}__`;
+  function useSubmit() {
+    let { router } = useDataRouterContext3(
+      "useSubmit"
+      /* UseSubmit */
+    );
+    let { basename } = React10.useContext(NavigationContext);
+    let currentRouteId = useRouteId();
+    let routerFetch = router.fetch;
+    let routerNavigate = router.navigate;
+    return React10.useCallback(
+      async (target, options = {}) => {
+        let { action, method, encType, formData, body } = getFormSubmissionInfo(
+          target,
+          basename
+        );
+        if (options.navigate === false) {
+          let key = options.fetcherKey || getUniqueFetcherId();
+          await routerFetch(key, currentRouteId, options.action || action, {
+            defaultShouldRevalidate: options.defaultShouldRevalidate,
+            preventScrollReset: options.preventScrollReset,
+            formData,
+            body,
+            formMethod: options.method || method,
+            formEncType: options.encType || encType,
+            flushSync: options.flushSync
+          });
+        } else {
+          await routerNavigate(options.action || action, {
+            defaultShouldRevalidate: options.defaultShouldRevalidate,
+            preventScrollReset: options.preventScrollReset,
+            formData,
+            body,
+            formMethod: options.method || method,
+            formEncType: options.encType || encType,
+            replace: options.replace,
+            state: options.state,
+            fromRouteId: currentRouteId,
+            flushSync: options.flushSync,
+            viewTransition: options.viewTransition
+          });
+        }
+      },
+      [routerFetch, routerNavigate, basename, currentRouteId]
+    );
+  }
+  function useFormAction(action, { relative } = {}) {
+    let { basename } = React10.useContext(NavigationContext);
+    let routeContext = React10.useContext(RouteContext);
+    invariant(routeContext, "useFormAction must be used inside a RouteContext");
+    let [match] = routeContext.matches.slice(-1);
+    let path = { ...useResolvedPath(action ? action : ".", { relative }) };
+    let location = useLocation();
+    if (action == null) {
+      path.search = location.search;
+      let params = new URLSearchParams(path.search);
+      let indexValues = params.getAll("index");
+      let hasNakedIndexParam = indexValues.some((v) => v === "");
+      if (hasNakedIndexParam) {
+        params.delete("index");
+        indexValues.filter((v) => v).forEach((v) => params.append("index", v));
+        let qs = params.toString();
+        path.search = qs ? `?${qs}` : "";
+      }
+    }
+    if ((!action || action === ".") && match.route.index) {
+      path.search = path.search ? path.search.replace(/^\?/, "?index&") : "?index";
+    }
+    if (basename !== "/") {
+      path.pathname = path.pathname === "/" ? basename : joinPaths([basename, path.pathname]);
+    }
+    return createPath(path);
+  }
+  var SCROLL_RESTORATION_STORAGE_KEY = "react-router-scroll-positions";
+  var savedScrollPositions = {};
+  function getScrollRestorationKey(location, matches, basename, getKey) {
+    let key = null;
+    if (getKey) {
+      if (basename !== "/") {
+        key = getKey(
+          {
+            ...location,
+            pathname: stripBasename(location.pathname, basename) || location.pathname
+          },
+          matches
+        );
+      } else {
+        key = getKey(location, matches);
+      }
+    }
+    if (key == null) {
+      key = location.key;
+    }
+    return key;
+  }
+  function useScrollRestoration({
+    getKey,
+    storageKey
+  } = {}) {
+    let { router } = useDataRouterContext3(
+      "useScrollRestoration"
+      /* UseScrollRestoration */
+    );
+    let { restoreScrollPosition, preventScrollReset } = useDataRouterState2(
+      "useScrollRestoration"
+      /* UseScrollRestoration */
+    );
+    let { basename } = React10.useContext(NavigationContext);
+    let location = useLocation();
+    let matches = useMatches();
+    let navigation = useNavigation();
+    React10.useEffect(() => {
+      window.history.scrollRestoration = "manual";
+      return () => {
+        window.history.scrollRestoration = "auto";
+      };
+    }, []);
+    usePageHide(
+      React10.useCallback(() => {
+        if (navigation.state === "idle") {
+          let key = getScrollRestorationKey(location, matches, basename, getKey);
+          savedScrollPositions[key] = window.scrollY;
+        }
+        try {
+          sessionStorage.setItem(
+            storageKey || SCROLL_RESTORATION_STORAGE_KEY,
+            JSON.stringify(savedScrollPositions)
+          );
+        } catch (error) {
+          warning(
+            false,
+            `Failed to save scroll positions in sessionStorage, <ScrollRestoration /> will not work properly (${error}).`
+          );
+        }
+        window.history.scrollRestoration = "auto";
+      }, [navigation.state, getKey, basename, location, matches, storageKey])
+    );
+    if (typeof document !== "undefined") {
+      React10.useLayoutEffect(() => {
+        try {
+          let sessionPositions = sessionStorage.getItem(
+            storageKey || SCROLL_RESTORATION_STORAGE_KEY
+          );
+          if (sessionPositions) {
+            savedScrollPositions = JSON.parse(sessionPositions);
+          }
+        } catch (e2) {
+        }
+      }, [storageKey]);
+      React10.useLayoutEffect(() => {
+        let disableScrollRestoration = router?.enableScrollRestoration(
+          savedScrollPositions,
+          () => window.scrollY,
+          getKey ? (location2, matches2) => getScrollRestorationKey(location2, matches2, basename, getKey) : void 0
+        );
+        return () => disableScrollRestoration && disableScrollRestoration();
+      }, [router, basename, getKey]);
+      React10.useLayoutEffect(() => {
+        if (restoreScrollPosition === false) {
+          return;
+        }
+        if (typeof restoreScrollPosition === "number") {
+          window.scrollTo(0, restoreScrollPosition);
+          return;
+        }
+        try {
+          if (location.hash) {
+            let el2 = document.getElementById(
+              decodeURIComponent(location.hash.slice(1))
+            );
+            if (el2) {
+              el2.scrollIntoView();
+              return;
+            }
+          }
+        } catch {
+          warning(
+            false,
+            `"${location.hash.slice(
+              1
+            )}" is not a decodable element ID. The view will not scroll to it.`
+          );
+        }
+        if (preventScrollReset === true) {
+          return;
+        }
+        window.scrollTo(0, 0);
+      }, [location, restoreScrollPosition, preventScrollReset]);
+    }
+  }
+  function usePageHide(callback, options) {
+    let { capture } = options || {};
+    React10.useEffect(() => {
+      let opts = capture != null ? { capture } : void 0;
+      window.addEventListener("pagehide", callback, opts);
+      return () => {
+        window.removeEventListener("pagehide", callback, opts);
+      };
+    }, [callback, capture]);
+  }
+  function useViewTransitionState(to, { relative } = {}) {
+    let vtContext = React10.useContext(ViewTransitionContext);
+    invariant(
+      vtContext != null,
+      "`useViewTransitionState` must be used within `react-router-dom`'s `RouterProvider`.  Did you accidentally import `RouterProvider` from `react-router`?"
+    );
+    let { basename } = useDataRouterContext3(
+      "useViewTransitionState"
+      /* useViewTransitionState */
+    );
+    let path = useResolvedPath(to, { relative });
+    if (!vtContext.isTransitioning) {
+      return false;
+    }
+    let currentPath = stripBasename(vtContext.currentLocation.pathname, basename) || vtContext.currentLocation.pathname;
+    let nextPath = stripBasename(vtContext.nextLocation.pathname, basename) || vtContext.nextLocation.pathname;
+    return matchPath(path.pathname, nextPath) != null || matchPath(path.pathname, currentPath) != null;
+  }
+
+  // ../../opt/files/kit/index.tsx
+  var import_jsx_runtime26 = __toESM(require_jsx_runtime());
+  function RouteBridge() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    (0, import_react29.useEffect)(() => {
+      window.instinctFile.route(location.pathname + location.search + location.hash);
+    }, [location]);
+    (0, import_react29.useEffect)(() => {
+      const restore = (event) => navigate(event.detail, { replace: true });
+      window.addEventListener("instinct-route", restore);
+      return () => window.removeEventListener("instinct-route", restore);
+    }, [navigate]);
+    return null;
+  }
+  function FileRouter({ children }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(MemoryRouter, { initialEntries: [window.instinctFile.initialRoute], children: [
+      /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(RouteBridge, {}),
+      children
+    ] });
+  }
+
+  // src/App.tsx
+  var import_react30 = __toESM(require_react());
+
+  // src/emojis/1f382.svg
+  var f382_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PGVsbGlwc2UgZmlsbD0iIzg4OTlBNiIgY3g9IjE4IiBjeT0iMjYiIHJ4PSIxOCIgcnk9IjEwIi8+PGVsbGlwc2UgZmlsbD0iI0NDRDZERCIgY3g9IjE4IiBjeT0iMjQuMjUiIHJ4PSIxOCIgcnk9IjEwIi8+PHBhdGggZmlsbD0iI0REMkU0NCIgZD0iTTMyLjY3NSAyMy42ODVjMCA0LjI2LTYuNTcgNy43MTItMTQuNjc1IDcuNzEyUzMuMzI1IDI3Ljk0NSAzLjMyNSAyMy42ODVjMC00LjI1OCA2LjU3LTcuNzExIDE0LjY3NS03LjcxMSA4LjEwNCAwIDE0LjY3NSAzLjQ1MyAxNC42NzUgNy43MTF6Ii8+PHBhdGggZmlsbD0iI0Y0QUJCQSIgZD0iTTMyLjIzMyAyMi41NDNjMCA5Ljg1NC0yOC40NjYgOS44NTQtMjguNDY2IDB2LTguNzU5aDI4LjQ2NnY4Ljc1OXoiLz48cGF0aCBmaWxsPSIjREQyRTQ0IiBkPSJNMTcuOTg0IDE4LjE2NmMtOC45ODQgMC0xNC4yMTgtNC4xMzItMTQuMjE4LTQuMTMycy0uMDE2LjkyNC0uMDE2IDEuNjg1YzAgMCAuMDMyIDQuODk4IDIuNTcyIDQuODk4IDIuNDU5IDAgMi4yOCAyLjM0OCAzLjgzNCAyLjU5MSAxLjU0MS4yNDEgMS43MTItLjkzOCAzLjYyNS0uOTM4czIuMjUgMi4xMDYgNC4yMDMgMi4xMDZjMi4yODkgMCAyLjQ3Ny0yLjEwNiA0LjM4OS0yLjEwNnMyLjEzMiAxLjIyNCAzLjM4Ni44ODVjMS41MDctLjQwOC44MTQtMi41MzcgMy44ODctMi41MzcgMi41NCAwIDIuNjAzLTQuNjQ4IDIuNjAzLTQuNjQ4IDAtLjc2LS4wMTctMS45MzUtLjAxNy0xLjkzNXMtNS4yNjMgNC4xMzEtMTQuMjQ4IDQuMTMxeiIvPjxwYXRoIGZpbGw9IiNFQTU5NkUiIGQ9Ik0zMi42NzUgMTIuNzM3YzAgNC4yNTktNi41NyA3LjcxMi0xNC42NzUgNy43MTJTMy4zMjUgMTYuOTk2IDMuMzI1IDEyLjczNyA5Ljg5NSA1LjAyNSAxOCA1LjAyNWM4LjEwNCAwIDE0LjY3NSAzLjQ1MyAxNC42NzUgNy43MTJ6Ii8+PHBhdGggZmlsbD0iI0ZGRjhFOCIgZD0iTTI1LjY2NCAxMy43ODRjLS42MDUgMC0xLjA5NS0uNDktMS4wOTUtMS4wOTVWNS4wMjVjMC0uNjA1LjQ5LTEuMDk1IDEuMDk1LTEuMDk1czEuMDk1LjQ5IDEuMDk1IDEuMDk1djcuNjY0YzAgLjYwNS0uNDkgMS4wOTUtMS4wOTUgMS4wOTV6Ii8+PHBhdGggZmlsbD0iI0ZBQUEzNSIgZD0iTTI1LjY2NCA2LjY2N2MtMS4xNjIgMC0yLjA3Ni0uNTMyLTIuNDQ1LTEuNDIzLS4zMi0uNzczLS40NzktMi40NSAyLjA1OC00Ljk4Ni4yMTQtLjIxNC41Ni0uMjE0Ljc3NCAwIDIuNTM3IDIuNTM3IDIuMzc4IDQuMjEzIDIuMDU4IDQuOTg2LS4zNjkuODkxLTEuMjgzIDEuNDIzLTIuNDQ1IDEuNDIzeiIvPjxwYXRoIGZpbGw9IiNGRkY4RTgiIGQ9Ik0xOCAxNy4wNjhjLS42MDUgMC0xLjA5NS0uNDktMS4wOTUtMS4wOTVWOC4zMWMwLS42MDUuNDktMS4wOTUgMS4wOTUtMS4wOTVzMS4wOTUuNDkgMS4wOTUgMS4wOTV2Ny42NjRjMCAuNjA0LS40OSAxLjA5NC0xLjA5NSAxLjA5NHoiLz48cGF0aCBmaWxsPSIjRkFBQTM1IiBkPSJNMTggOS45NTJjLTEuMTYyIDAtMi4wNzYtLjUzMi0yLjQ0NS0xLjQyMy0uMzIxLS43NzMtLjQ3OS0yLjQ1IDIuMDU4LTQuOTg2LjIxNC0uMjE0LjU2LS4yMTQuNzc0IDAgMi41MzcgMi41MzcgMi4zNzggNC4yMTMgMi4wNTggNC45ODYtLjM2OS44OTEtMS4yODMgMS40MjMtMi40NDUgMS40MjN6Ii8+PHBhdGggZmlsbD0iI0ZGRjhFOCIgZD0iTTEwLjMzNiAxMy43ODRjLS42MDUgMC0xLjA5NS0uNDktMS4wOTUtMS4wOTVWNS4wMjVjMC0uNjA1LjQ5LTEuMDk1IDEuMDk1LTEuMDk1czEuMDk1LjQ5IDEuMDk1IDEuMDk1djcuNjY0YzAgLjYwNS0uNDkgMS4wOTUtMS4wOTUgMS4wOTV6Ii8+PHBhdGggZmlsbD0iI0ZBQUEzNSIgZD0iTTEwLjMzNiA2LjY2N2MtMS4xNjIgMC0yLjA3Ni0uNTMyLTIuNDQ1LTEuNDIzLS4zMjEtLjc3My0uNDc5LTIuNDUgMi4wNTgtNC45ODYuMjE0LS4yMTQuNTYtLjIxNC43NzQgMCAyLjUzNyAyLjUzNyAyLjM3OCA0LjIxMyAyLjA1OCA0Ljk4Ni0uMzY5Ljg5MS0xLjI4MyAxLjQyMy0yLjQ0NSAxLjQyM3oiLz48L3N2Zz4=";
+
+  // src/emojis/1f389.svg
+  var f389_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0REMkU0NCIgZD0iTTExLjYyNiA3LjQ4OGMtLjExMi4xMTItLjE5Ny4yNDctLjI2OC4zOTVsLS4wMDgtLjAwOEwuMTM0IDMzLjE0MWwuMDExLjAxMWMtLjIwOC40MDMuMTQgMS4yMjMuODUzIDEuOTM3LjcxMy43MTMgMS41MzMgMS4wNjEgMS45MzYuODUzbC4wMS4wMUwyOC4yMSAyNC43MzVsLS4wMDgtLjAwOWMuMTQ3LS4wNy4yODItLjE1NS4zOTUtLjI2OSAxLjU2Mi0xLjU2Mi0uOTcxLTYuNjI3LTUuNjU2LTExLjMxMy00LjY4Ny00LjY4Ni05Ljc1Mi03LjIxOC0xMS4zMTUtNS42NTZ6Ii8+PHBhdGggZmlsbD0iI0VBNTk2RSIgZD0iTTEzIDEyTC40MTYgMzIuNTA2bC0uMjgyLjYzNS4wMTEuMDExYy0uMjA4LjQwMy4xNCAxLjIyMy44NTMgMS45MzcuMjMyLjIzMi40NzMuNDA4LjcwOS41NTdMMTcgMTdsLTQtNXoiLz48cGF0aCBmaWxsPSIjQTAwNDFFIiBkPSJNMjMuMDEyIDEzLjA2NmM0LjY3IDQuNjcyIDcuMjYzIDkuNjUyIDUuNzg5IDExLjEyNC0xLjQ3MyAxLjQ3NC02LjQ1My0xLjExOC0xMS4xMjYtNS43ODgtNC42NzEtNC42NzItNy4yNjMtOS42NTQtNS43OS0xMS4xMjcgMS40NzQtMS40NzMgNi40NTQgMS4xMTkgMTEuMTI3IDUuNzkxeiIvPjxwYXRoIGZpbGw9IiNBQThERDgiIGQ9Ik0xOC41OSAxMy42MDljLS4xOTkuMTYxLS40NTkuMjQ1LS43MzQuMjE1LS44NjgtLjA5NC0xLjU5OC0uMzk2LTIuMTA5LS44NzMtLjU0MS0uNTA1LS44MDgtMS4xODMtLjczNS0xLjg2Mi4xMjgtMS4xOTIgMS4zMjQtMi4yODYgMy4zNjMtMi4wNjYuNzkzLjA4NSAxLjE0Ny0uMTcgMS4xNTktLjI5Mi4wMTQtLjEyMS0uMjc3LS40NDYtMS4wNy0uNTMyLS44NjgtLjA5NC0xLjU5OC0uMzk2LTIuMTEtLjg3My0uNTQxLS41MDUtLjgwOS0xLjE4My0uNzM1LTEuODYyLjEzLTEuMTkyIDEuMzI1LTIuMjg2IDMuMzYyLTIuMDY1LjU3OC4wNjIuODgzLS4wNTcgMS4wMTItLjEzNC4xMDMtLjA2My4xNDQtLjEyMy4xNDgtLjE1OC4wMTItLjEyMS0uMjc1LS40NDYtMS4wNy0uNTMyLS41NDktLjA2LS45NDctLjU1Mi0uODg2LTEuMTAyLjA1OS0uNTQ5LjU1LS45NDYgMS4xMDEtLjg4NiAyLjAzNy4yMTkgMi45NzMgMS41NDIgMi44NDQgMi43MzUtLjEzIDEuMTk0LTEuMzI1IDIuMjg2LTMuMzY0IDIuMDY3LS41NzgtLjA2My0uODguMDU3LTEuMDEuMTM0LS4xMDMuMDYyLS4xNDUuMTIzLS4xNDkuMTU3LS4wMTMuMTIyLjI3Ni40NDYgMS4wNzEuNTMyIDIuMDM3LjIyIDIuOTczIDEuNTQyIDIuODQ0IDIuNzM1LS4xMjkgMS4xOTItMS4zMjQgMi4yODYtMy4zNjIgMi4wNjUtLjU3OC0uMDYyLS44ODIuMDU4LTEuMDEyLjEzNC0uMTA0LjA2NC0uMTQ0LjEyNC0uMTQ4LjE1OC0uMDEzLjEyMS4yNzYuNDQ2IDEuMDcuNTMyLjU0OC4wNi45NDcuNTUzLjg4NiAxLjEwMi0uMDI4LjI3NC0uMTY3LjUxMS0uMzY2LjY3MXoiLz48cGF0aCBmaWxsPSIjNzdCMjU1IiBkPSJNMzAuNjYxIDIyLjg1N2MxLjk3My0uNTU3IDMuMzM0LjMyMyAzLjY1OCAxLjQ3OC4zMjQgMS4xNTQtLjM3OCAyLjYxNS0yLjM1IDMuMTctLjc3LjIxNi0xLjAwMS41ODQtLjk3LjcwMS4wMzQuMTE4LjQyNS4zMTIgMS4xOTMuMDk1IDEuOTcyLS41NTUgMy4zMzMuMzI1IDMuNjU3IDEuNDc5LjMyNiAxLjE1NS0uMzc4IDIuNjE0LTIuMzUxIDMuMTctLjc2OS4yMTYtMS4wMDEuNTg1LS45NjcuNzAyLjAzMy4xMTcuNDIzLjMxMSAxLjE5Mi4wOTUuNTMtLjE0OSAxLjA4NC4xNiAxLjIzMy42OTEuMTQ4LjUzMi0uMTYxIDEuMDg0LS42OTMgMS4yMzQtMS45NzEuNTU1LTMuMzMzLS4zMjMtMy42NTktMS40NzktLjMyNC0xLjE1NC4zNzktMi42MTMgMi4zNTMtMy4xNjkuNzctLjIxNyAxLjAwMS0uNTg0Ljk2Ny0uNzAyLS4wMzItLjExNy0uNDIyLS4zMTItMS4xOS0uMDk2LTEuOTc0LjU1Ni0zLjMzNC0uMzIyLTMuNjU5LTEuNDc5LS4zMjUtMS4xNTQuMzc4LTIuNjEzIDIuMzUxLTMuMTcuNzY4LS4yMTUuOTk5LS41ODUuOTY3LS43MDEtLjAzNC0uMTE4LS40MjMtLjMxMi0xLjE5Mi0uMDk2LS41MzIuMTUtMS4wODMtLjE2LTEuMjMzLS42OTEtLjE0OS0uNTMuMTYxLTEuMDgyLjY5My0xLjIzMnoiLz48cGF0aCBmaWxsPSIjQUE4REQ4IiBkPSJNMjMuMDAxIDIwLjE2Yy0uMjk0IDAtLjU4NC0uMTI5LS43ODItLjM3NS0uMzQ1LS40MzItLjI3NC0xLjA2MS4xNTYtMS40MDYuMjE4LS4xNzUgNS40MTgtNC4yNTkgMTIuNzY3LTMuMjA4LjU0Ny4wNzguOTI3LjU4NC44NDkgMS4xMzEtLjA3OC41NDYtLjU4LjkzLTEuMTMyLjg0OC02LjQ5My0uOTIyLTExLjE4NyAyLjc1NC0xMS4yMzMgMi43OTEtLjE4Ni4xNDgtLjQwNi4yMTktLjYyNS4yMTl6Ii8+PHBhdGggZmlsbD0iIzc3QjI1NSIgZD0iTTUuNzU0IDE2Yy0uMDk1IDAtLjE5Mi0uMDE0LS4yODgtLjA0Mi0uNTI5LS4xNTktLjgyOS0uNzE2LS42Ny0xLjI0NSAxLjEzMy0zLjc3MyAyLjE2LTkuNzk0Ljg5OC0xMS4zNjQtLjE0MS0uMTc4LS4zNTQtLjM1My0uODQyLS4zMTYtLjkzOC4wNzItLjg0OSAyLjA1MS0uODQ4IDIuMDcxLjA0Mi41NTEtLjM3MiAxLjAzMS0uOTIyIDEuMDcyLS41NTkuMDM0LTEuMDMxLS4zNzItMS4wNzItLjkyMy0uMTAzLTEuMzc5LjMyNi00LjAzNSAyLjY5Mi00LjIxNCAxLjA1Ni0uMDggMS45MzMuMjg3IDIuNTUyIDEuMDU3IDIuMzcxIDIuOTUxLS4wMzYgMTEuNTA2LS41NDIgMTMuMTkyLS4xMy40MzMtLjUyOC43MTItLjk1OC43MTJ6Ii8+PGNpcmNsZSBmaWxsPSIjNUM5MTNCIiBjeD0iMjUuNSIgY3k9IjkuNSIgcj0iMS41Ii8+PGNpcmNsZSBmaWxsPSIjOTI2NkNDIiBjeD0iMiIgY3k9IjE4IiByPSIyIi8+PGNpcmNsZSBmaWxsPSIjNUM5MTNCIiBjeD0iMzIuNSIgY3k9IjE5LjUiIHI9IjEuNSIvPjxjaXJjbGUgZmlsbD0iIzVDOTEzQiIgY3g9IjIzLjUiIGN5PSIzMS41IiByPSIxLjUiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSIyOCIgY3k9IjQiIHI9IjIiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSIzMi41IiBjeT0iOC41IiByPSIxLjUiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSIyOS41IiBjeT0iMTIuNSIgcj0iMS41Ii8+PGNpcmNsZSBmaWxsPSIjRkZDQzREIiBjeD0iNy41IiBjeT0iMjMuNSIgcj0iMS41Ii8+PC9zdmc+";
+
+  // src/emojis/1f525.svg
+  var f525_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0Y0OTAwQyIgZD0iTTM1IDE5YzAtMi4wNjItLjM2Ny00LjAzOS0xLjA0LTUuODY4LS40NiA1LjM4OS0zLjMzMyA4LjE1Ny02LjMzNSA2Ljg2OC0yLjgxMi0xLjIwOC0uOTE3LTUuOTE3LS43NzctOC4xNjQuMjM2LTMuODA5LS4wMTItOC4xNjktNi45MzEtMTEuNzk0IDIuODc1IDUuNS4zMzMgOC45MTctMi4zMzMgOS4xMjUtMi45NTguMjMxLTUuNjY3LTIuNTQyLTQuNjY3LTcuMDQyLTMuMjM4IDIuMzg2LTMuMzMyIDYuNDAyLTIuMzMzIDkgMS4wNDIgMi43MDgtLjA0MiA0Ljk1OC0yLjU4MyA1LjIwOC0yLjg0LjI4LTQuNDE4LTMuMDQxLTIuOTYzLTguMzMzQzIuNTIgMTAuOTY1IDEgMTQuODA1IDEgMTljMCA5LjM4OSA3LjYxMSAxNyAxNyAxN3MxNy03LjYxMSAxNy0xN3oiLz48cGF0aCBmaWxsPSIjRkZDQzREIiBkPSJNMjguMzk0IDIzLjk5OWMuMTQ4IDMuMDg0LTIuNTYxIDQuMjkzLTQuMDE5IDMuNzA5LTIuMTA2LS44NDMtMS41NDEtMi4yOTEtMi4wODMtNS4yOTFzLTIuNjI1LTUuMDgzLTUuNzA4LTZjMi4yNSA2LjMzMy0xLjI0NyA4LjY2Ny0zLjA4IDkuMDg0LTEuODcyLjQyNi0zLjc1My0uMDAxLTMuOTY4LTQuMDA3QzcuMzUyIDIzLjY2OCA2IDI2LjY3NiA2IDMwYzAgLjM2OC4wMjMuNzMuMDU1IDEuMDlDOS4xMjUgMzQuMTI0IDEzLjM0MiAzNiAxOCAzNnM4Ljg3NS0xLjg3NiAxMS45NDUtNC45MWMuMDMyLS4zNi4wNTUtLjcyMi4wNTUtMS4wOSAwLTIuMTg3LS41ODQtNC4yMzYtMS42MDYtNi4wMDF6Ii8+PC9zdmc+";
+
+  // src/emojis/1f602.svg
+  var f602_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0ZGQ0M0RCIgZD0iTTM2IDE4YzAgOS45NDEtOC4wNTkgMTgtMTggMTgtOS45NCAwLTE4LTguMDU5LTE4LTE4QzAgOC4wNiA4LjA2IDAgMTggMGM5Ljk0MSAwIDE4IDguMDYgMTggMTgiLz48cGF0aCBmaWxsPSIjNjY0NTAwIiBkPSJNMjguNDU3IDE3Ljc5N2MtLjA2LS4xMzUtMS40OTktMy4yOTctNC40NTctMy4yOTctMi45NTcgMC00LjM5NyAzLjE2Mi00LjQ1NyAzLjI5Ny0uMDkyLjIwNy0uMDMyLjQ0OS4xNDUuNTkxLjE3NS4xNDIuNDI2LjE0Ny42MS4wMTQuMDEyLS4wMDkgMS4yNjItLjkwMiAzLjcwMi0uOTAyIDIuNDI2IDAgMy42NzQuODgxIDMuNzAyLjkwMS4wODguMDY2LjE5NC4wOTkuMjk4LjA5OS4xMSAwIC4yMjEtLjAzNy4zMTItLjEwOS4xNzctLjE0Mi4yMzgtLjM4Ni4xNDUtLjU5NHptLTEyIDBjLS4wNi0uMTM1LTEuNDk5LTMuMjk3LTQuNDU3LTMuMjk3LTIuOTU3IDAtNC4zOTcgMy4xNjItNC40NTcgMy4yOTctLjA5Mi4yMDctLjAzMi40NDkuMTQ0LjU5MS4xNzYuMTQyLjQyNy4xNDcuNjEuMDE0LjAxMy0uMDA5IDEuMjYyLS45MDIgMy43MDMtLjkwMiAyLjQyNiAwIDMuNjc0Ljg4MSAzLjcwMi45MDEuMDg4LjA2Ni4xOTQuMDk5LjI5OC4wOTkuMTEgMCAuMjIxLS4wMzcuMzEyLS4xMDkuMTc4LS4xNDIuMjM3LS4zODYuMTQ1LS41OTR6TTMxIDE2Yy0uMzk2IDAtLjc3Mi0uMjM4LS45MjktLjYyOS0xLjc3OC00LjQ0NS02LjIyMy01LjM4MS02LjI2OC01LjM5MS0uNTQxLS4xMDgtLjg5My0uNjM1LS43ODQtMS4xNzcuMTA4LS41NDIuNjM1LS44OTEgMS4xNzctLjc4NC4yMjYuMDQ1IDUuNTU2IDEuMTY4IDcuNzMyIDYuNjA4LjIwNS41MTMtLjA0NSAxLjA5NS0uNTU4IDEuMy0uMTIuMDUtLjI0Ni4wNzMtLjM3LjA3M3pNNSAxNmMtLjEyNCAwLS4yNDktLjAyMy0uMzcxLS4wNzItLjUxMy0uMjA1LS43NjItLjc4Ny0uNTU3LTEuMyAyLjE3Ni01LjQ0IDcuNTA2LTYuNTYzIDcuNzMyLTYuNjA4LjU0My0uMTA2IDEuMDY4LjI0MyAxLjE3Ny43ODQuMTA4LjU0LS4yNDIgMS4wNjYtLjc4MSAxLjE3Ni0uMTg1LjAzOC00LjUwNi45OC02LjI3MSA1LjM5MS0uMTU3LjM5MS0uNTMzLjYyOS0uOTI5LjYyOXptMTMgNmMtMy42MjMgMC02LjAyNy0uNDIyLTktMS0uNjc5LS4xMzEtMiAwLTIgMiAwIDQgNC41OTUgOSAxMSA5IDYuNDA0IDAgMTEtNSAxMS05IDAtMi0xLjMyMS0yLjEzMi0yLTItMi45NzMuNTc4LTUuMzc3IDEtOSAxeiIvPjxwYXRoIGZpbGw9IiNGRkYiIGQ9Ik05IDIzczMgMSA5IDEgOS0xIDktMS0yIDQtOSA0LTktNC05LTR6Ii8+PHBhdGggZmlsbD0iIzVEQURFQyIgZD0iTTEwLjg0NyAyOC4yMjljLS42OCAyLjY3Ny0zLjQgNC4yOTUtNi4wNzcgMy42MTUtMi42NzYtLjY3OS00LjI5NS0zLjM5OS0zLjYxNi02LjA3Ni42NzktMi42NzcgNi4zMzctOC43MDggNy4zMDctOC40NjIuOTcuMjQ3IDMuMDY1IDguMjQ3IDIuMzg2IDEwLjkyM3ptMTQuMjg2IDBjLjY4IDIuNjc3IDMuNCA0LjI5NSA2LjA3NyAzLjYxNSAyLjY3Ny0uNjc5IDQuMjk2LTMuMzk5IDMuNjE2LTYuMDc2LS42OC0yLjY3Ny02LjMzOC04LjcwOC03LjMwOC04LjQ2Mi0uOTY4LjI0Ny0zLjA2NCA4LjI0Ny0yLjM4NSAxMC45MjN6Ii8+PC9zdmc+";
+
+  // src/emojis/1f605.svg
+  var f605_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0ZGQ0M0RCIgZD0iTTM2IDE4YzAgOS45NDEtOC4wNTkgMTgtMTggMTgtOS45NCAwLTE4LTguMDU5LTE4LTE4QzAgOC4wNiA4LjA2IDAgMTggMGM5Ljk0MSAwIDE4IDguMDYgMTggMTgiLz48cGF0aCBmaWxsPSIjNjY0NTAwIiBkPSJNMjguNDU3IDE3Ljc5N2MtLjA2LS4xMzUtMS40OTktMy4yOTctNC40NTctMy4yOTctMi45NTcgMC00LjM5NyAzLjE2Mi00LjQ1NyAzLjI5Ny0uMDkyLjIwNy0uMDMyLjQ0OS4xNDUuNTkxLjE3NS4xNDIuNDI2LjE0Ny42MS4wMTQuMDEyLS4wMDkgMS4yNjItLjkwMiAzLjcwMi0uOTAyIDIuNDI2IDAgMy42NzQuODgxIDMuNzAyLjkwMS4wODguMDY2LjE5NC4wOTkuMjk4LjA5OS4xMSAwIC4yMjEtLjAzNy4zMTItLjEwOS4xNzctLjE0Mi4yMzgtLjM4Ni4xNDUtLjU5NHptLTEyIDBjLS4wNi0uMTM1LTEuNDk5LTMuMjk3LTQuNDU3LTMuMjk3LTIuOTU3IDAtNC4zOTcgMy4xNjItNC40NTcgMy4yOTctLjA5Mi4yMDctLjAzMi40NDkuMTQ0LjU5MS4xNzYuMTQyLjQyNy4xNDcuNjEuMDE0LjAxMy0uMDA5IDEuMjYyLS45MDIgMy43MDMtLjkwMiAyLjQyNiAwIDMuNjc0Ljg4MSAzLjcwMi45MDEuMDg4LjA2Ni4xOTQuMDk5LjI5OC4wOTkuMTEgMCAuMjIxLS4wMzcuMzEyLS4xMDkuMTc4LS4xNDIuMjM3LS4zODYuMTQ1LS41OTR6TTE4IDIyYy0zLjYyMyAwLTYuMDI3LS40MjItOS0xLS42NzktLjEzMS0yIDAtMiAyIDAgNCA0LjU5NSA5IDExIDkgNi40MDQgMCAxMS01IDExLTkgMC0yLTEuMzIxLTIuMTMyLTItMi0yLjk3My41NzgtNS4zNzcgMS05IDF6Ii8+PHBhdGggZmlsbD0iI0ZGRiIgZD0iTTkgMjNzMyAxIDkgMSA5LTEgOS0xLTIgNC05IDQtOS00LTktNHoiLz48cGF0aCBmaWxsPSIjNURBREVDIiBkPSJNMzUgMTFjMCAyLjc2Mi0yLjIzOCA1LTUgNXMtNS0yLjIzOC01LTUgNC0xMCA1LTEwIDUgNy4yMzggNSAxMHoiLz48L3N2Zz4=";
+
+  // src/emojis/1f64c.svg
+  var f64c_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0ZGREM1RCIgZD0iTTMgMjZoOHYxMEgzem0yMiAwaDh2MTBoLTh6Ii8+PHBhdGggZmlsbD0iI0Y5Q0E1NSIgZD0iTTMzIDI4Ljcycy0zIDItOCAxdi01aDh2NHptLTMwIDBzMyAyIDggMXYtNUgzdjR6Ii8+PHBhdGggZmlsbD0iI0VGOTY0NSIgZD0iTTMuOTgzIDE4LjYwNGg4djhoLTh6bTIwLjAyMy0uNWg4djhoLTh6Ii8+PHBhdGggZmlsbD0iI0ZGREM1RCIgZD0iTS4zNzMgMTEuODM1Uy4zNzYgMTAuNjEgMS42IDEwLjYxM2MxLjIyNi4wMDQgMS4yMjIgMS4yMjkgMS4yMjIgMS4yMjlsLS4wMTkgNS42ODRjLjE5NS0uMDkuMzk5LS4xNzEuNjEzLS4yNDFsLjAyNS03Ljg4OXMuMDA0LTEuMjI1IDEuMjI3LTEuMjIxYzEuMjI0LjAwMyAxLjIyMSAxLjIyOSAxLjIyMSAxLjIyOWwtLjAyMSA3LjQyYy4xOTktLjAxOC40MDQtLjAzMi42MS0uMDQybC4wMjgtOC42MDJzLjAwMy0xLjIyNSAxLjIyOC0xLjIyYzEuMjI1LjAwNCAxLjIyIDEuMjI5IDEuMjIgMS4yMjlsLS4wMjggOC42Yy4yMS4wMTIuNDEyLjAzMy42MTQuMDUybC4wMjUtOC4wMzlzLjAwNC0xLjIyNSAxLjIyNy0xLjIyYzEuMjI0LjAwMyAxLjIxOSAxLjIyNyAxLjIxOSAxLjIyN2wtLjAyNCA4LjUwMS0uMDAzLjY4MXYuNjExYy0zLjY3NC0uMDA5LTYuMTMzIDMuMDQyLTYuMTQ0IDYuMTA0IDAgLjYxMi42MTIuNjE2LjYxMi42MTYuMDEtMy42NzggMi40NjctNi4xMTUgNi4xNDItNi4xMDRsMS44MDEtNC4xODhzLjM5NS0xLjE1OSAxLjU1Ni0uNzYyYzEuMTU4LjM5Mi43NjUgMS41NTMuNzY1IDEuNTUzbC0uODkzIDMuMTA1Yy0uMzU0IDEuMjM0LS42ODUgMi40NzYtLjg1OSAzLjc0NC0uNDk4IDMuNTg0LTMuNTgxIDYuMzQtNy4yOTkgNi4zM0MzLjYxIDI4Ljk4My4zMyAyNS42ODUuMzQzIDIxLjYzYy4wMDEtLjIxNC4wMTQtLjQxOC4wMzQtLjYxbC0uMDMyLS4wMDQuMDI4LTkuMTgxem0zNS4yNDQgMHMtLjAwMy0xLjIyNS0xLjIyNy0xLjIyMmMtMS4yMjYuMDA0LTEuMjIzIDEuMjI5LTEuMjIzIDEuMjI5bC4wMTkgNS42ODRjLS4xOTQtLjA5LS4zOTktLjE3MS0uNjEyLS4yNDFsLS4wMjUtNy44ODlzLS4wMDQtMS4yMjUtMS4yMjctMS4yMjFjLTEuMjI1LjAwMy0xLjIyMiAxLjIyOS0xLjIyMiAxLjIyOWwuMDIyIDcuNDJjLS4xOTgtLjAxOC0uNDAzLS4wMzItLjYxLS4wNDJsLS4wMjctOC42MDJzLS4wMDQtMS4yMjUtMS4yMjktMS4yMmMtMS4yMjUuMDA0LTEuMjIgMS4yMjktMS4yMiAxLjIyOWwuMDI4IDguNmMtLjIxLjAxMi0uNDEyLjAzMy0uNjE0LjA1MmwtLjAyNS04LjAzOXMtLjAwNS0xLjIyNS0xLjIyOC0xLjIyYy0xLjIyNC4wMDMtMS4yMTkgMS4yMjctMS4yMTkgMS4yMjdsLjAyNCA4LjUwMS4wMDMuNjgxdi42MTFjMy42NzQtLjAwOSA2LjEzMyAzLjA0MiA2LjE0NSA2LjEwNCAwIC42MTItLjYxMi42MTYtLjYxMi42MTYtLjAxMS0zLjY3OC0yLjQ2OC02LjExNS02LjE0Mi02LjEwNGwtMS44MDEtNC4xODhzLS4zOTQtMS4xNTktMS41NTYtLjc2MmMtMS4xNTcuMzkyLS43NjUgMS41NTMtLjc2NSAxLjU1M2wuODkzIDMuMTA1Yy4zNTQgMS4yMzQuNjg1IDIuNDc2Ljg1OSAzLjc0NC40OTggMy41ODQgMy41OCA2LjM0IDcuMjk5IDYuMzMgNC4wNTUtLjAxNyA3LjMzNi0zLjMxNSA3LjMyMi03LjM3LS4wMDEtLjIxNC0uMDE0LS40MTgtLjAzNC0uNjFsLjAzMi0uMDA0LS4wMjgtOS4xODF6Ii8+PHBhdGggZD0iTTIzLjU0MSA2LjQ1OGMtLjIxMyAwLS40MjktLjA2OC0uNjEtLjIwOC0uNDM4LS4zMzgtLjUxOC0uOTY2LS4xOC0xLjQwM0wyNS43My45OTJjLjMzNS0uNDM2Ljk2NS0uNTIgMS40MDItLjE4LjQzOC4zMzguNTE4Ljk2Ni4xOCAxLjQwM0wyNC4zMzMgNi4wN2MtLjE5Ni4yNTUtLjQ5Mi4zODgtLjc5Mi4zODh6bS0xMS4wMiAwYy0uMjk5IDAtLjU5NS0uMTM0LS43OTItLjM4OUw4Ljc1IDIuMjE1Yy0uMzM3LS40MzctLjI1Ni0xLjA2NS4xODEtMS40MDMuNDM3LS4zMzcgMS4wNjQtLjI1NyAxLjQwMy4xOGwyLjk3OSAzLjg1NWMuMzM3LjQzNy4yNTcgMS4wNjUtLjE4IDEuNDAzLS4xODMuMTQxLS4zOTguMjA4LS42MTIuMjA4ek0xOCA2Yy0uNTUyIDAtMS0uNDQ4LTEtMVYxYzAtLjU1Mi40NDgtMSAxLTEgLjU1MyAwIDEgLjQ0OCAxIDF2NGMwIC41NTItLjQ0NyAxLTEgMXoiIGZpbGw9IiM1REFERUMiLz48L3N2Zz4=";
+
+  // src/emojis/1f680.svg
+  var f680_default = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiI+PHBhdGggZmlsbD0iI0EwMDQxRSIgZD0iTTEgMTdsOC03IDE2IDEgMSAxNi03IDhzLjAwMS01Ljk5OS02LTEyLTEyLTYtMTItNnoiLz48cGF0aCBmaWxsPSIjRkZBQzMzIiBkPSJNLjk3MyAzNXMtLjAzNi03Ljk3OSAyLjk4NS0xMVMxNSAyMS4xODcgMTUgMjEuMTg3IDE0Ljk5OSAyOSAxMS45OTkgMzJjLTMgMy0xMS4wMjYgMy0xMS4wMjYgM3oiLz48Y2lyY2xlIGZpbGw9IiNGRkNDNEQiIGN4PSI4Ljk5OSIgY3k9IjI3IiByPSI0Ii8+PHBhdGggZmlsbD0iIzU1QUNFRSIgZD0iTTM1Ljk5OSAwcy0xMCAwLTIyIDEwYy02IDUtNiAxNC00IDE2czExIDIgMTYtNGMxMC0xMiAxMC0yMiAxMC0yMnoiLz48cGF0aCBkPSJNMjYuOTk5IDVjLTEuNjIzIDAtMy4wMTMuOTcxLTMuNjQxIDIuMzYuNTAyLS4yMjcgMS4wNTUtLjM2IDEuNjQxLS4zNiAyLjIwOSAwIDQgMS43OTEgNCA0IDAgLjU4Ni0uMTMzIDEuMTM5LS4zNTkgMS42NCAxLjM4OS0uNjI3IDIuMzU5LTIuMDE3IDIuMzU5LTMuNjQgMC0yLjIwOS0xLjc5MS00LTQtNHoiLz48cGF0aCBmaWxsPSIjQTAwNDFFIiBkPSJNOCAyOHMwLTQgMS01IDEzLjAwMS0xMC45OTkgMTQtMTAtOS4wMDEgMTMtMTAuMDAxIDE0UzggMjggOCAyOHoiLz48L3N2Zz4=";
+
+  // src/App.tsx
+  var import_jsx_runtime27 = __toESM(require_jsx_runtime());
+  var EMOJI = {
+    "\u{1F382}": f382_default,
+    "\u{1F389}": f389_default,
+    "\u{1F525}": f525_default,
+    "\u{1F602}": f602_default,
+    "\u{1F605}": f605_default,
+    "\u{1F64C}": f64c_default,
+    "\u{1F680}": f680_default
+  };
+  function EmojiText({ text }) {
+    const parts = [];
+    let buf = "";
+    let key = 0;
+    for (const ch of text) {
+      if (EMOJI[ch]) {
+        if (buf) {
+          parts.push(/* @__PURE__ */ (0, import_jsx_runtime27.jsx)(import_react30.default.Fragment, { children: buf }, key++));
+          buf = "";
+        }
+        parts.push(/* @__PURE__ */ (0, import_jsx_runtime27.jsx)("img", { className: "bq-emoji", src: EMOJI[ch], alt: ch }, key++));
+      } else {
+        buf += ch;
+      }
+    }
+    if (buf) parts.push(/* @__PURE__ */ (0, import_jsx_runtime27.jsx)(import_react30.default.Fragment, { children: buf }, key++));
+    return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(import_jsx_runtime27.Fragment, { children: parts });
+  }
+  var FRIENDS = [
+    { id: "fb_101", name: "Alex Dalley", initials: "AD", mutual: "14 mutual friends" },
+    { id: "fb_102", name: "Sarah Jenkins", initials: "SJ", mutual: "8 mutual friends" },
+    { id: "fb_103", name: "Omar Farooq", initials: "OF", mutual: "23 mutual friends" },
+    { id: "fb_104", name: "Liam Chen", initials: "LC", mutual: "5 mutual friends" }
+  ];
+  var TEMPLATES = {
+    casual: [
+      "Happy birthday {first}! Hope you have an awesome day ahead \u{1F389}",
+      "HBD {first}! Wishing you a great year full of wins \u{1F64C}",
+      "Happy birthday {first}! Have a fantastic one today \u{1F382}",
+      "Yo {first}, happy birthday! Hope your day is going great \u{1F525}"
+    ],
+    funny: [
+      "Happy birthday {first}! Officially one year closer to yelling at kids to get off your lawn \u{1F602}",
+      "HBD {first}! I remembered without Facebook telling me... mostly \u{1F605}\u{1F389}",
+      "Happy birthday {first}! May your battery stay at 100% and your bugs be zero \u{1F382}",
+      "Congrats on surviving another trip around the sun, {first}! \u{1F680}"
+    ],
+    formal: [
+      "Wishing you a very happy birthday, {first}! Best wishes for the year ahead.",
+      "Happy birthday, {first}! Wishing you continued success and good health.",
+      "Warmest birthday wishes to you, {first}. Have a wonderful celebration!",
+      "Happy birthday, {first}! Hope the year ahead brings great opportunities."
+    ]
+  };
+  var BOOT_LINES = [
+    "$ uvicorn main:app --host 127.0.0.1 --port 8000",
+    "INFO:     Started server process",
+    "INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)"
+  ];
+  var sleep = (ms2) => new Promise((resolve) => setTimeout(resolve, ms2));
+  function nowStamp() {
+    return (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8);
+  }
+  function Demo({ stackRef }) {
+    const [apiOk, setApiOk] = (0, import_react30.useState)(false);
+    const [scanned, setScanned] = (0, import_react30.useState)(false);
+    const [tone, setTone] = (0, import_react30.useState)("casual");
+    const [tasks, setTasks] = (0, import_react30.useState)([]);
+    const [running, setRunning] = (0, import_react30.useState)(false);
+    const [typed, setTyped] = (0, import_react30.useState)({});
+    const [posted, setPosted] = (0, import_react30.useState)({});
+    const [activeId, setActiveId] = (0, import_react30.useState)(null);
+    const [log, setLog] = (0, import_react30.useState)([]);
+    const runIdRef = (0, import_react30.useRef)(0);
+    const demoRef = (0, import_react30.useRef)(null);
+    const logRef = (0, import_react30.useRef)(null);
+    (0, import_react30.useEffect)(() => {
+      const t = setTimeout(() => setApiOk(true), 700);
+      return () => clearTimeout(t);
+    }, []);
+    (0, import_react30.useEffect)(() => {
+      const el2 = logRef.current;
+      if (el2) el2.scrollTop = el2.scrollHeight;
+    }, [log]);
+    const addLog = (line) => setLog((prev) => [...prev, `[${nowStamp()}] ${line}`]);
+    const doScan = () => {
+      if (running) return;
+      runIdRef.current++;
+      setPosted({});
+      setTyped({});
+      setActiveId(null);
+      setScanned(true);
+      setTasks(FRIENDS.map((f2) => ({ id: f2.id, name: f2.name, message: "", status: "queued", jitterMs: 0 })));
+    };
+    const doRun = async (runTone) => {
+      if (running) return;
+      const myRun = ++runIdRef.current;
+      const alive = () => runIdRef.current === myRun;
+      setRunning(true);
+      setPosted({});
+      setTyped({});
+      setActiveId(null);
+      const items = FRIENDS.map((f2, i) => ({
+        id: f2.id,
+        name: f2.name,
+        message: TEMPLATES[runTone][i % TEMPLATES[runTone].length].replace("{first}", f2.name.split(" ")[0])
+      }));
+      setTasks(items.map((it3) => ({ ...it3, status: "queued", jitterMs: 0 })));
+      addLog(`Generated ${items.length} unique wishes (tone=${runTone})`);
+      try {
+        await sleep(600);
+        if (!alive()) return;
+        for (const it3 of items) {
+          const jitter = Math.floor(1400 + Math.random() * 1800);
+          setTasks((ts2) => ts2.map((t) => t.id === it3.id ? { ...t, status: "pacing", jitterMs: jitter } : t));
+          await sleep(jitter);
+          if (!alive()) return;
+          setTasks((ts2) => ts2.map((t) => t.id === it3.id ? { ...t, status: "typing" } : t));
+          setActiveId(it3.id);
+          for (const ch of it3.message) {
+            setTyped((prev) => ({ ...prev, [it3.id]: (prev[it3.id] || "") + ch }));
+            await sleep(38);
+            if (!alive()) return;
+          }
+          await sleep(250);
+          if (!alive()) return;
+          setPosted((prev) => ({ ...prev, [it3.id]: it3.message }));
+          setTyped((prev) => ({ ...prev, [it3.id]: "" }));
+          setActiveId(null);
+          setTasks((ts2) => ts2.map((t) => t.id === it3.id ? { ...t, status: "sent" } : t));
+          addLog(`SENT -> ${it3.name} (jitter=${jitter}ms) | '${it3.message}'`);
+          await sleep(300);
+          if (!alive()) return;
+        }
+      } finally {
+        if (alive()) setRunning(false);
+      }
+    };
+    const autoDemo = async () => {
+      if (running) return;
+      const myRun = ++runIdRef.current;
+      await sleep(1200);
+      if (runIdRef.current !== myRun) return;
+      demoRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      await sleep(1200);
+      if (runIdRef.current !== myRun) return;
+      setPosted({});
+      setTyped({});
+      setActiveId(null);
+      setScanned(true);
+      setTasks(FRIENDS.map((f2) => ({ id: f2.id, name: f2.name, message: "", status: "queued", jitterMs: 0 })));
+      await sleep(2400);
+      if (runIdRef.current !== myRun) return;
+      await doRun("casual");
+      if (runIdRef.current > myRun + 1) return;
+      await sleep(3200);
+      setTone("funny");
+      await sleep(1600);
+      await doRun("funny");
+      await sleep(2600);
+      stackRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    (0, import_react30.useEffect)(() => {
+      if (typeof window !== "undefined" && window.location.hash.indexOf("autoplay") >= 0) {
+        const t = setTimeout(() => {
+          void autoDemo();
+        }, 800);
+        return () => clearTimeout(t);
+      }
+    }, []);
+    const statusLabel = (t) => {
+      switch (t.status) {
+        case "queued":
+          return "Queued";
+        case "pacing":
+          return `Jitter ${(t.jitterMs / 1e3).toFixed(1)}s`;
+        case "typing":
+          return "Typing...";
+        case "sent":
+          return "Sent \u2713";
+      }
+    };
+    const cardState = (id2) => {
+      if (activeId === id2) return "is-typing";
+      const t = tasks.find((x2) => x2.id === id2);
+      if (t && t.status === "sent") return "is-sent";
+      if (scanned) return "is-scanned";
+      return "";
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-wrap", ref: demoRef, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-grid", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock-topbar", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock-logo", children: [
+              "facebook ",
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { className: "bq-mock-crumb", children: "/ events / birthdays" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-badge", children: "Safe DOM Sandbox (Dry-Run)" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-body", children: /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-mock-panel", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-h2", children: "Today's Birthdays" }),
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-mock-sub", children: "Semantic ARIA structure mirroring Facebook's birthday timeline cards." }),
+            FRIENDS.map((f2) => /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: `bq-card ${cardState(f2.id)}`, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-card-row", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-avatar", children: f2.initials }),
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-name", children: f2.name }),
+                  /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-meta", children: [
+                    f2.mutual,
+                    " \u2022 Turning today"
+                  ] })
+                ] })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-input-row", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: `bq-textbox ${activeId === f2.id ? "bq-caret" : ""}`, children: typed[f2.id] ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: typed[f2.id] }) : /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("span", { className: "bq-ph", children: [
+                  "Write on ",
+                  f2.name,
+                  "'s timeline..."
+                ] }) }),
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-post-btn", tabIndex: -1, children: "Post" })
+              ] }),
+              posted[f2.id] && /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-posted", children: [
+                '\u2713 Posted to timeline: "',
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: posted[f2.id] }),
+                '"'
+              ] })
+            ] }, f2.id))
+          ] }) })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-popup", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-header", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-title", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("img", { className: "bq-emoji", src: f382_default, alt: "\u{1F382}" }),
+              " Smart Birthday Queue"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: `bq-pill ${apiOk ? "bq-pill-ok" : ""}`, children: apiOk ? "FastAPI: Online" : "API: Checking..." })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-controls", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-btn-scan", onClick: doScan, disabled: running, children: "1. Scan DOM" }),
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("select", { className: "bq-tone", value: tone, onChange: (e2) => setTone(e2.target.value), disabled: running, "aria-label": "Tone", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("option", { value: "casual", children: "Casual" }),
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("option", { value: "funny", children: "Funny" }),
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("option", { value: "formal", children: "Formal" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-btn-run", onClick: () => {
+              void doRun(tone);
+            }, disabled: !scanned || running, children: "2. Run Safe Queue" })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-pop-list", children: [
+            tasks.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-empty", children: [
+              "Open the Birthday page and click ",
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("b", { children: "Scan DOM" }),
+              " to detect friends safely."
+            ] }),
+            tasks.map((t) => /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-task", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-task-top", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { children: t.name }),
+                /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { className: `bq-status bq-st-${t.status}`, children: statusLabel(t) })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-task-msg", children: t.message ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: t.message }) : "Ready for FastAPI batch generation" })
+            ] }, t.id))
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-console", ref: logRef, children: [
+          BOOT_LINES.map((l2) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-logline bq-logdim", children: l2 }, l2)),
+          log.map((l2, i) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-logline", children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(EmojiText, { text: l2 }) }, i)),
+          log.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { className: "bq-logline bq-logdim", children: "waiting for the queue to start..." })
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)("div", { className: "bq-auto-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("button", { type: "button", className: "bq-auto", onClick: () => {
+          void autoDemo();
+        }, disabled: running, children: running ? "Demo running\u2026" : "Auto-run the full demo" }),
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("span", { className: "bq-auto-hint", children: "Scans, then posts all four wishes in Casual, then again in Funny." })
+      ] })
+    ] });
+  }
+  function App() {
+    const stackRef = (0, import_react30.useRef)(null);
+    return /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(cu, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(
+        Fo,
+        {
+          title: "Smart Birthday Queue, live",
+          fact: "Safe in-page sandbox",
+          factKnown: true,
+          intro: "Nour's proof-of-concept pairs a Chrome extension with a FastAPI backend that writes a personal birthday wish for each friend, then posts them at a human pace. This page replays a real run in your browser: press Scan DOM, pick a tone, then Run Safe Queue."
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(Vo, { label: "Try it", heading: true, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Go, { title: "A safe replay", tone: "note", children: "The Facebook page, the extension popup and the API below are all simulated inside this page for the demo. No account is involved and nothing is posted anywhere." }),
+        /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Demo, { stackRef })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Vo, { label: "What a run does", heading: true, children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)("div", { ref: stackRef, children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Yo, { items: [
+        "Scan DOM. The extension finds birthday cards by ARIA role and data attribute, not by CSS class, so a redesign does not break it.",
+        "Generate. The FastAPI backend writes a different wish for every friend in the chosen tone.",
+        "Pace. Each post waits a random 1.4 to 3.2 seconds, like a person, not a bot.",
+        "Type. The content script types each wish character by character and clicks Post.",
+        "Log. The backend records every delivery with its jitter, so the whole run stays auditable."
+      ] }) }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Vo, { label: "Under the hood", heading: true, children: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(et2, { items: [
+        { label: "Extension", value: "Chrome MV3, TypeScript strict: popup, content script, service worker" },
+        { label: "Backend", value: "Python FastAPI + Pydantic: /generate-batch and /log-delivery" },
+        { label: "Safety", value: "Dry-run sandbox page, human-paced jitter, no calls to real Facebook" },
+        { label: "Setup", value: "One build script writes the project, installs deps, compiles TS and starts the server" }
+      ] }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Jo, { children: "Built by Nour Aldin as an interview proof-of-concept, Nov 2026. The real version runs locally against this same mock page; this replay sends nothing anywhere." })
+    ] });
+  }
+
+  // src/main.tsx
+  var import_jsx_runtime28 = __toESM(require_jsx_runtime());
+  (0, import_client.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, import_jsx_runtime28.jsx)(FileRouter, { children: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(App, {}) }));
+})();
+/*! Bundled license information:
+
+classnames/index.js:
+  (*!
+  	Copyright (c) 2018 Jed Watson.
+  	Licensed under the MIT License (MIT), see
+  	http://jedwatson.github.io/classnames
+  *)
+*/
+/*! Bundled license information:
+
+react/cjs/react.production.min.js:
+  (**
+   * @license React
+   * react.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+
+scheduler/cjs/scheduler.production.min.js:
+  (**
+   * @license React
+   * scheduler.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+
+react-dom/cjs/react-dom.production.min.js:
+  (**
+   * @license React
+   * react-dom.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+
+react/cjs/react-jsx-runtime.production.min.js:
+  (**
+   * @license React
+   * react-jsx-runtime.production.min.js
+   *
+   * Copyright (c) Facebook, Inc. and its affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   *)
+
+react-router/dist/development/chunk-BV7QT456.mjs:
+react-router/dist/development/index.mjs:
+  (**
+   * react-router v7.18.3
+   *
+   * Copyright (c) Remix Software Inc.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE.md file in the root directory of this source tree.
+   *
+   * @license MIT
+   *)
+*/

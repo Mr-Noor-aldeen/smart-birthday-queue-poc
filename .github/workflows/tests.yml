@@ -1,0 +1,23 @@
+name: tests
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      # Build the project (writes files, compiles TypeScript) without starting the server.
+      - run: python -c "import build_birthday_poc as b; [ (p.parent.mkdir(parents=True, exist_ok=True), p.write_text(c, encoding='utf-8')) for p, c in b.FILES.items() ]"
+      - run: npx --yes -p typescript tsc -p birthday-poc/extension/tsconfig.json

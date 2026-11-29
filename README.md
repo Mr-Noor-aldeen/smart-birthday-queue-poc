@@ -1,36 +1,70 @@
-# Smart Birthday Queue
+# Smart Birthday Queue (Proof of Concept)
 
-A proof-of-concept that pairs a Chrome MV3 extension with a Python FastAPI backend to post personal birthday wishes on a safe mock Facebook page - never the real site.
+A small full-stack project: a **Python FastAPI** backend that writes a different birthday wish for each friend, and a **strict TypeScript Chrome (Manifest V3) extension** that posts them one by one at a human pace, with every delivery logged.
 
-**Live interactive demo:** open the demo page and press "Auto-run the full demo". The whole run replays in the browser: the extension scans the birthdays page, the backend writes a unique wish per friend in the chosen tone, and the queue types and posts them at a human pace (1.4-3.2s jitter, 38ms per keystroke), with every delivery logged.
+> **Safe sandbox.** Everything runs against a **mock** birthday page served from your own machine (`/mock-fb`). It never touches the real Facebook, and no real message is sent. The hosted demo is a replay of the same flow.
+
+**Live demo (replay, no install):** https://mr-noor-aldeen.github.io/smart-birthday-queue-poc/ (press "Auto-run the full demo")
 
 ## What it does
 
-1. **Scan DOM** - the extension finds birthday cards by ARIA role and data attribute, not by CSS class, so a redesign does not break it.
-2. **Generate** - the FastAPI backend writes a different wish for every friend in the chosen tone (Casual, Funny, Formal).
-3. **Pace** - each post waits a random 1.4 to 3.2 seconds, like a person, not a bot.
-4. **Type** - the content script types each wish character by character and clicks Post.
-5. **Log** - the backend records every delivery with its jitter, so the whole run stays auditable.
+1. **Scan**: the extension finds the birthday cards on the page.
+2. **Write**: the backend returns one different message per friend, in the chosen tone (casual, funny, formal).
+3. **Queue**: a service worker waits a random 1.4 to 3.2 seconds between posts (jitter).
+4. **Type**: the content script types each message character by character (38 ms per character) and clicks Post.
+5. **Log**: each delivery, with its jitter, is sent back to the backend log.
 
-## Repository layout
+![Architecture](assets/architecture.svg)
 
-- `build_birthday_poc.py` - one build script that writes the whole project (backend + extension + mock page), installs the Python deps, compiles the TypeScript, and starts the server.
-- `docs/` - the static, fully client-side replay of a real run (safe sandbox: no account, nothing is posted anywhere). Served by GitHub Pages.
+More detail: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Run the real PoC (Windows)
+## Run it (Windows, macOS, Linux)
 
-You need Python 3.10+ from python.org (tick "Add python.exe to PATH" during install) and Node.js LTS (for the TypeScript compile).
+Needs Python 3.10+ and Chrome. Node.js (LTS) is recommended for the TypeScript compile; without it a simple fallback transpiler is used. Windows details: [RUN_ON_WINDOWS.md](RUN_ON_WINDOWS.md).
 
-```
+```bash
 python build_birthday_poc.py
 ```
 
-The script writes `birthday-poc/` next to itself, installs FastAPI and Uvicorn, compiles the extension, then starts the API on http://127.0.0.1:8000 and opens the mock Facebook page. Load the unpacked extension from `birthday-poc/extension` in chrome://extensions (Developer mode), then on the mock page use the popup: 1. Scan DOM, pick a tone, 2. Run Safe Queue.
+The script writes the project into `./birthday-poc/`, installs FastAPI and uvicorn if needed, compiles the TypeScript, and starts the server on `http://127.0.0.1:8000`.
 
-See `RUN_ON_WINDOWS.md` for the full step-by-step guide.
+Then in Chrome:
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. **Load unpacked** and choose `birthday-poc/extension`.
+3. Open `http://127.0.0.1:8000/mock-fb`, click the extension icon, press **1. Scan DOM**, pick a tone, press **2. Run Safe Queue**.
 
-## Honesty note
+Watch the terminal: each delivery prints a `SENT -> name (jitter=...ms)` line.
 
-Everything here runs against a mock birthdays page. The extension never touches real Facebook: the demo page is a dry-run DOM sandbox, and the backend only serves the mock and logs deliveries.
+## Tests
 
-Built by Nour Aldin as an interview proof-of-concept, Nov 2026.
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests cover the API: health, mock page, unique messages per tone, validation errors (HTTP 422), and delivery logging.
+
+## Project layout
+
+| Path | What it is |
+|---|---|
+| `build_birthday_poc.py` | One-file build script: writes the backend, extension and mock page, builds, and runs |
+| `tests/test_backend.py` | pytest tests for the FastAPI endpoints |
+| `ARCHITECTURE.md` | How the parts talk to each other |
+| `docs/` | Static replay of the demo, served by GitHub Pages (no install, nothing is posted anywhere) |
+| `RUN_ON_WINDOWS.md` | Step-by-step Windows guide |
+| `birthday-poc/` | Generated by the script (not committed) |
+
+## Honest limits
+
+- Messages come from **fixed templates** (3 tones x 4), not AI. `generate_batch` is the place to plug in a language model.
+- The queue lives in the service worker's memory. Chrome can stop an idle MV3 worker, so production needs a persisted, resumable queue.
+- Element selectors (`data-birthday-card`, `role="textbox"`) are written for the mock page. A real site needs its own selectors, and automating a real platform may break its terms of service.
+- CORS is open (`*`) for local use only.
+
+## Ideas for next steps
+
+Persist the queue and resume after restart, retries with backoff, daily caps, LLM-written messages, Playwright end-to-end tests in CI.
+
+
+Built by Nour Aldin as an interview proof of concept, Nov 2026.
